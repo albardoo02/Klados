@@ -341,7 +341,7 @@ func (h *SiteHandler) GetBySlug(c *gin.Context) {
 		claims := jwt.MapClaims{}
 		t, err := jwt.ParseWithClaims(token, claims, func(t *jwt.Token) (interface{}, error) {
 			return []byte(h.JWTSecret), nil
-		})
+		}, jwt.WithValidMethods([]string{"HS256"}))
 		if err == nil && t.Valid {
 			if sub, ok := claims["sub"].(string); ok {
 				if uid, err := uuid.Parse(sub); err == nil {

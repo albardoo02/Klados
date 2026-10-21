@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"mime"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,41 +30,94 @@ type MediaHandler struct {
 	Endpoint string
 }
 
+const maxSVGInspectBytes = 512 * 1024
+
+var svgEventHandlerRe = regexp.MustCompile(`(?i)[\s"'/]on[a-z]+\s*=`)
+
+// isDangerousSVG はSVG全体を検査し、スクリプト実行や外部参照につながる要素・属性を拒否する。
 func isDangerousSVG(r io.Reader) bool {
-	buf := make([]byte, 512*1024) // inspect up to 512KB
-	n, _ := r.Read(buf)
-	content := strings.ToLower(string(buf[:n]))
+	data, err := io.ReadAll(io.LimitReader(r, maxSVGInspectBytes+1))
+	if err != nil || len(data) > maxSVGInspectBytes {
+		return true
+	}
+	content := strings.ToLower(string(data))
 
 	dangerousPatterns := []string{
 		"<script",
 		"javascript:",
 		"vbscript:",
-		"onload=",
-		"onerror=",
-		"onclick=",
-		"onmouseover=",
-		"onunload=",
+		"data:text/html",
+		"data:application",
 		"<iframe",
 		"<object",
 		"<embed",
 		"<foreignobject",
+		"<!entity",
+		"<!doctype",
+		"@import",
+		"expression(",
+		"<animate",
+		"<set ",
+		"<handler",
+		"<listener",
+		"xlink:href=\"http",
+		"href=\"http",
+		"href='http",
 	}
-
 	for _, pattern := range dangerousPatterns {
 		if strings.Contains(content, pattern) {
 			return true
 		}
 	}
-	return false
+	return svgEventHandlerRe.MatchString(content)
 }
 
-var allowedMimeTypes = map[string]bool{
-	"image/jpeg":      true,
-	"image/png":       true,
-	"image/gif":       true,
-	"image/webp":      true,
-	"image/svg+xml":   true,
-	"application/pdf": true,
+var uploadExtByMime = map[string]string{
+	"image/jpeg":      ".jpg",
+	"image/png":       ".png",
+	"image/gif":       ".gif",
+	"image/webp":      ".webp",
+	"image/svg+xml":   ".svg",
+	"application/pdf": ".pdf",
+}
+
+// detectUploadType はクライアント申告のContent-Typeや拡張子を信用せず、
+// ファイル先頭のバイト列から実際の種別を判定して、サーバー側で決めた拡張子を返す。
+func detectUploadType(head []byte, allowSVG, allowPDF bool) (mimeType, ext string, ok bool) {
+	mt := http.DetectContentType(head)
+	if i := strings.Index(mt, ";"); i >= 0 {
+		mt = strings.TrimSpace(mt[:i])
+	}
+	if mt == "text/xml" || mt == "text/plain" {
+		lower := strings.ToLower(string(head))
+		if allowSVG && strings.Contains(lower, "<svg") {
+			mt = "image/svg+xml"
+		}
+	}
+	if mt == "image/svg+xml" && !allowSVG {
+		return "", "", false
+	}
+	if mt == "application/pdf" && !allowPDF {
+		return "", "", false
+	}
+	e, found := uploadExtByMime[mt]
+	if !found {
+		return "", "", false
+	}
+	return mt, e, true
+}
+
+// sniffHead は先頭512バイトを読み取り、読み取り位置を先頭へ戻す。
+func sniffHead(f io.ReadSeeker) ([]byte, error) {
+	head := make([]byte, 512)
+	n, err := io.ReadFull(f, head)
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+		return nil, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return head[:n], nil
 }
 
 func (h *MediaHandler) Upload(c *gin.Context) {
@@ -79,19 +132,24 @@ func (h *MediaHandler) Upload(c *gin.Context) {
 	}
 	defer file.Close()
 
-	mimeType := header.Header.Get("Content-Type")
-	if !allowedMimeTypes[mimeType] {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported file type"})
-		return
-	}
-
 	if header.Size > 10*1024*1024 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "file too large (max 10MB)"})
 		return
 	}
 
+	head, err := sniffHead(file)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ファイルの読み取りに失敗しました"})
+		return
+	}
+	mimeType, ext, okType := detectUploadType(head, true, true)
+	if !okType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported file type"})
+		return
+	}
+
 	// SVG XSS 対策: スクリプトや埋め込みオブジェクトを含む危険なSVGを拒否
-	if mimeType == "image/svg+xml" || strings.EqualFold(filepath.Ext(header.Filename), ".svg") {
+	if mimeType == "image/svg+xml" {
 		if isDangerousSVG(file) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "セキュリティエラー: 危険なスクリプトまたはタグが含まれているためアップロードできません"})
 			return
@@ -109,7 +167,6 @@ func (h *MediaHandler) Upload(c *gin.Context) {
 	sUID := site.ID
 
 	mediaID := uuid.New()
-	ext := filepath.Ext(header.Filename)
 	filename := fmt.Sprintf("%s%s", mediaID.String(), ext)
 	storageKey := fmt.Sprintf("sites/%s/media/%s", sUID.String(), filename)
 
@@ -239,21 +296,22 @@ func (h *MediaHandler) UploadAvatar(c *gin.Context) {
 	}
 	defer file.Close()
 
-	mimeType := header.Header.Get("Content-Type")
-	ext := strings.ToLower(filepath.Ext(header.Filename))
-	if !strings.HasPrefix(mimeType, "image/") || mimeType == "image/svg+xml" || ext == ".svg" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "画像ファイル (JPEG, PNG, WebP, GIF) を指定してください"})
-		return
-	}
-
 	if header.Size > 5*1024*1024 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ファイルサイズは最大5MBまでです"})
 		return
 	}
 
-	if ext == "" {
-		ext = ".png"
+	head, hErr := sniffHead(file)
+	if hErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ファイルの読み取りに失敗しました"})
+		return
 	}
+	mimeType, ext, okType := detectUploadType(head, false, false)
+	if !okType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "画像ファイル (JPEG, PNG, WebP, GIF) を指定してください"})
+		return
+	}
+
 	filename := fmt.Sprintf("%s%s", uuid.New().String()[:8], ext)
 	storageKey := fmt.Sprintf("avatars/%s-%s", userIDStr, filename)
 
@@ -317,7 +375,7 @@ func (h *MediaHandler) ServeFile(c *gin.Context) {
 		if err == nil {
 			defer rc.Close()
 			c.Header("Cache-Control", "public, max-age=86400")
-			c.Header("Content-Disposition", "inline")
+			cType = applySafeServeHeaders(c, cType)
 			if strings.Contains(strings.ToLower(cType), "svg") {
 				c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 			}
@@ -333,7 +391,7 @@ func (h *MediaHandler) ServeFile(c *gin.Context) {
 			stat, sErr := obj.Stat()
 			if sErr == nil {
 				c.Header("Cache-Control", "public, max-age=86400")
-				c.Header("Content-Disposition", "inline")
+				stat.ContentType = applySafeServeHeaders(c, stat.ContentType)
 				if strings.Contains(strings.ToLower(stat.ContentType), "svg") {
 					c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 				}
@@ -422,7 +480,7 @@ func (h *MediaHandler) ServeByID(c *gin.Context) {
 				}
 
 				c.Header("Cache-Control", "public, max-age=86400")
-				c.Header("Content-Disposition", "inline")
+				contentType = applySafeServeHeaders(c, contentType)
 				if strings.Contains(strings.ToLower(contentType), "svg") {
 					c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 				}
@@ -475,7 +533,7 @@ func (h *MediaHandler) ServeByID(c *gin.Context) {
 				contentType = "application/octet-stream"
 			}
 			c.Header("Cache-Control", "public, max-age=86400")
-			c.Header("Content-Disposition", "inline")
+			contentType = applySafeServeHeaders(c, contentType)
 			if strings.Contains(strings.ToLower(contentType), "svg") {
 				c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 			}
@@ -747,6 +805,18 @@ func (h *MediaHandler) Import(c *gin.Context) {
 	importedCount := 0
 	skippedCount := 0
 
+	// ZIP爆弾・大量エントリ対策
+	const (
+		maxImportEntries   = 1000
+		maxImportFileBytes = 10 * 1024 * 1024
+		maxImportTotal     = 200 * 1024 * 1024
+	)
+	if len(zipReader.File) > maxImportEntries {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ZIPに含まれるファイル数が多すぎます"})
+		return
+	}
+	var totalBytes int64
+
 	for _, zf := range zipReader.File {
 		if zf.FileInfo().IsDir() {
 			continue
@@ -755,83 +825,85 @@ func (h *MediaHandler) Import(c *gin.Context) {
 		if strings.HasPrefix(baseName, ".") || strings.EqualFold(baseName, "manifest.json") || strings.Contains(zf.Name, "__MACOSX") {
 			continue
 		}
-
-		ext := strings.ToLower(filepath.Ext(baseName))
-		mimeType := mime.TypeByExtension(ext)
-		if mimeType == "" {
-			switch ext {
-			case ".png":
-				mimeType = "image/png"
-			case ".jpg", ".jpeg":
-				mimeType = "image/jpeg"
-			case ".webp":
-				mimeType = "image/webp"
-			case ".gif":
-				mimeType = "image/gif"
-			case ".svg":
-				mimeType = "image/svg+xml"
-			case ".pdf":
-				mimeType = "application/pdf"
-			default:
-				mimeType = "application/octet-stream"
-			}
-		}
-
-		if !allowedMimeTypes[mimeType] && !strings.HasPrefix(mimeType, "image/") {
+		if zf.UncompressedSize64 > maxImportFileBytes {
 			skippedCount++
 			continue
 		}
-
-		var mediaID uuid.UUID
-		var originalName string
-		cleanBase := strings.TrimSuffix(baseName, ext)
-
-		// manifest.json からメタデータを優先取得
-		if mItem, ok := manifestMap[baseName]; ok && mItem.ID != uuid.Nil {
-			mediaID = mItem.ID
-			originalName = mItem.OriginalName
-			if mItem.MimeType != "" {
-				mimeType = mItem.MimeType
-			}
-		} else if mItem, ok := manifestMap[cleanBase]; ok && mItem.ID != uuid.Nil {
-			mediaID = mItem.ID
-			originalName = mItem.OriginalName
-			if mItem.MimeType != "" {
-				mimeType = mItem.MimeType
-			}
-		} else {
-			// ファイル名がUUIDの場合はそのUUIDをそのまま保持
-			if parsedUID, pErr := uuid.Parse(cleanBase); pErr == nil && parsedUID != uuid.Nil {
-				mediaID = parsedUID
-				originalName = baseName
-			} else {
-				mediaID = uuid.New()
-				originalName = baseName
-			}
-		}
-
-		if originalName == "" {
-			originalName = baseName
-		}
-
-		filename := fmt.Sprintf("%s%s", mediaID.String(), ext)
-		storageKey := fmt.Sprintf("sites/%s/media/%s", sUID.String(), filename)
 
 		rc, oErr := zf.Open()
 		if oErr != nil {
 			skippedCount++
 			continue
 		}
+		data, rErr := io.ReadAll(io.LimitReader(rc, maxImportFileBytes+1))
+		rc.Close()
+		if rErr != nil || len(data) > maxImportFileBytes {
+			skippedCount++
+			continue
+		}
+		totalBytes += int64(len(data))
+		if totalBytes > maxImportTotal {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "ZIPの展開後サイズが大きすぎます"})
+			return
+		}
+
+		// 拡張子・manifestの申告MIMEは信用せず、内容から種別と拡張子を決定する
+		mimeType, ext, okType := detectUploadType(data, true, true)
+		if !okType {
+			skippedCount++
+			continue
+		}
+		if mimeType == "image/svg+xml" && isDangerousSVG(bytes.NewReader(data)) {
+			skippedCount++
+			continue
+		}
+
+		originExt := filepath.Ext(baseName)
+		cleanBase := strings.TrimSuffix(baseName, originExt)
+
+		var mediaID uuid.UUID
+		originalName := baseName
+
+		// manifest.json からメタデータを優先取得
+		if mItem, ok := manifestMap[baseName]; ok && mItem.ID != uuid.Nil {
+			mediaID = mItem.ID
+			if mItem.OriginalName != "" {
+				originalName = mItem.OriginalName
+			}
+		} else if mItem, ok := manifestMap[cleanBase]; ok && mItem.ID != uuid.Nil {
+			mediaID = mItem.ID
+			if mItem.OriginalName != "" {
+				originalName = mItem.OriginalName
+			}
+		} else if parsedUID, pErr := uuid.Parse(cleanBase); pErr == nil && parsedUID != uuid.Nil {
+			// ファイル名がUUIDの場合はそのUUIDをそのまま保持
+			mediaID = parsedUID
+		} else {
+			mediaID = uuid.New()
+		}
+
+		// 他サイトのメディアIDを指定して上書き（IDOR）されないよう、所有サイトを確認する
+		var existing model.MediaFile
+		existingFound := h.DB.Where("id = ?", mediaID).First(&existing).Error == nil
+		if existingFound && existing.SiteID != sUID {
+			mediaID = uuid.New()
+			existingFound = false
+		}
+
+		filename := fmt.Sprintf("%s%s", mediaID.String(), ext)
+		storageKey := fmt.Sprintf("sites/%s/media/%s", sUID.String(), filename)
+		size := int64(len(data))
 
 		var saveErr error
 		if h.Storage != nil {
-			saveErr = h.Storage.Save(c.Request.Context(), storageKey, rc, int64(zf.UncompressedSize64), mimeType)
+			saveErr = h.Storage.Save(c.Request.Context(), storageKey, bytes.NewReader(data), size, mimeType)
 		} else if h.Minio != nil && h.Bucket != "" {
-			_, saveErr = h.Minio.PutObject(c.Request.Context(), h.Bucket, storageKey, rc, int64(zf.UncompressedSize64), minio.PutObjectOptions{
+			_, saveErr = h.Minio.PutObject(c.Request.Context(), h.Bucket, storageKey, bytes.NewReader(data), size, minio.PutObjectOptions{
 				ContentType: mimeType,
 			})
+		} else {
+			saveErr = fmt.Errorf("no storage driver configured")
 		}
-		rc.Close()
 
 		if saveErr != nil {
 			log.Printf("[MediaHandler.Import] Save error for %s: %v", storageKey, saveErr)
@@ -840,13 +912,11 @@ func (h *MediaHandler) Import(c *gin.Context) {
 		}
 
 		cdnURL := fmt.Sprintf("/v1/public/media/%s", mediaID.String())
-		var existing model.MediaFile
-		if err := h.DB.Where("id = ?", mediaID).First(&existing).Error; err == nil {
-			existing.SiteID = sUID
+		if existingFound {
 			existing.Filename = filename
 			existing.OriginalName = originalName
 			existing.MimeType = mimeType
-			existing.Size = int64(zf.UncompressedSize64)
+			existing.Size = size
 			existing.StorageKey = storageKey
 			existing.CDNURL = cdnURL
 			_ = h.DB.Save(&existing)
@@ -858,7 +928,7 @@ func (h *MediaHandler) Import(c *gin.Context) {
 				Filename:     filename,
 				OriginalName: originalName,
 				MimeType:     mimeType,
-				Size:         int64(zf.UncompressedSize64),
+				Size:         size,
 				StorageKey:   storageKey,
 				CDNURL:       cdnURL,
 				CreatedAt:    time.Now(),
@@ -877,4 +947,31 @@ func (h *MediaHandler) Import(c *gin.Context) {
 		"skipped_count":  skippedCount,
 		"message":        fmt.Sprintf("%d 件のメディアファイルをインポートしました（スキップ: %d 件）", importedCount, skippedCount),
 	})
+}
+
+
+var safeServeTypes = map[string]bool{
+	"image/jpeg":      true,
+	"image/png":       true,
+	"image/gif":       true,
+	"image/webp":      true,
+	"image/avif":      true,
+	"image/bmp":       true,
+	"image/x-icon":    true,
+	"image/svg+xml":   true,
+	"application/pdf": true,
+}
+
+// applySafeServeHeaders は配信するファイルに共通の防御ヘッダーを付与し、
+// 画像・PDF以外（HTMLなど）がAPIオリジン上で実行されないよう強制ダウンロード扱いにする。
+func applySafeServeHeaders(c *gin.Context, cType string) string {
+	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	c.Header("X-Content-Type-Options", "nosniff")
+	base := strings.ToLower(strings.TrimSpace(strings.SplitN(cType, ";", 2)[0]))
+	if !safeServeTypes[base] {
+		c.Header("Content-Disposition", "attachment")
+		return "application/octet-stream"
+	}
+	c.Header("Content-Disposition", "inline")
+	return cType
 }

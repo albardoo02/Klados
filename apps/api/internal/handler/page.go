@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"html"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -613,68 +615,98 @@ type SearchResult struct {
 	UpdatedAt time.Time        `json:"updated_at"`
 }
 
+// truncateRunes は s の先頭 max バイト以内を、UTF-8 の文字境界を壊さずに切り出す。
+func truncateRunes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max]
+}
+
+// highlightHTML は text を HTML エスケープしたうえで、re に一致した部分を <mark> で囲む。
+// 検索結果は dangerouslySetInnerHTML で描画されるため、本文由来の HTML は必ず無害化する。
+func highlightHTML(text string, re *regexp.Regexp) (string, bool) {
+	if re == nil {
+		return html.EscapeString(text), false
+	}
+	locs := re.FindAllStringIndex(text, -1)
+	if len(locs) == 0 {
+		return html.EscapeString(text), false
+	}
+	var sb strings.Builder
+	last := 0
+	for _, loc := range locs {
+		sb.WriteString(html.EscapeString(text[last:loc[0]]))
+		sb.WriteString("<mark>")
+		sb.WriteString(html.EscapeString(text[loc[0]:loc[1]]))
+		sb.WriteString("</mark>")
+		last = loc[1]
+	}
+	sb.WriteString(html.EscapeString(text[last:]))
+	return sb.String(), true
+}
+
+// GenerateSnippetAndHighlight は検索結果用のプレーンなスニペットと、
+// HTML エスケープ済みで一致箇所を <mark> で囲んだハイライト文字列を返す。
 func GenerateSnippetAndHighlight(content, title, query string) (string, string) {
 	if query == "" {
 		snippet := content
 		if len(snippet) > 150 {
-			snippet = snippet[:150] + "..."
+			snippet = truncateRunes(snippet, 150) + "..."
 		}
-		return snippet, snippet
+		return snippet, html.EscapeString(snippet)
 	}
 
 	re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(query))
-	highlightFunc := func(text string) string {
-		if err != nil {
-			return text
-		}
-		return re.ReplaceAllStringFunc(text, func(m string) string {
-			return "<mark>" + m + "</mark>"
-		})
+	if err != nil {
+		re = nil
 	}
 
-	lowerContent := strings.ToLower(content)
-	lowerQuery := strings.ToLower(query)
-	idx := strings.Index(lowerContent, lowerQuery)
+	if re != nil {
+		if loc := re.FindStringIndex(content); loc != nil {
+			start := loc[0] - 50
+			prefix := "..."
+			if start <= 0 {
+				start = 0
+				prefix = ""
+			}
+			for start > 0 && !utf8.RuneStart(content[start]) {
+				start++
+			}
+			end := loc[1] + 80
+			suffix := "..."
+			if end >= len(content) {
+				end = len(content)
+				suffix = ""
+			}
+			for end < len(content) && !utf8.RuneStart(content[end]) {
+				end--
+			}
 
-	if idx != -1 {
-		start := idx - 50
-		prefix := "..."
-		if start <= 0 {
-			start = 0
-			prefix = ""
+			rawSnippet := strings.TrimSpace(content[start:end])
+			hl, _ := highlightHTML(rawSnippet, re)
+			return prefix + rawSnippet + suffix, prefix + hl + suffix
 		}
-		end := idx + len(query) + 80
-		suffix := "..."
-		if end >= len(content) {
-			end = len(content)
-			suffix = ""
-		}
-
-		rawSnippet := content[start:end]
-		snippet := prefix + strings.TrimSpace(rawSnippet) + suffix
-		highlight := prefix + highlightFunc(strings.TrimSpace(rawSnippet)) + suffix
-		return snippet, highlight
 	}
 
-	var rawSnippet string
+	rawSnippet := content
 	suffix := ""
 	if len(content) > 150 {
-		rawSnippet = content[:150]
+		rawSnippet = truncateRunes(content, 150)
 		suffix = "..."
-	} else {
-		rawSnippet = content
 	}
 
 	snippet := strings.TrimSpace(rawSnippet) + suffix
 	if snippet == "" {
 		snippet = title
 	}
-	highlight := highlightFunc(title)
-	if highlight == title && snippet != "" {
-		highlight = snippet
+	if hl, matched := highlightHTML(title, re); matched {
+		return snippet, hl
 	}
-
-	return snippet, highlight
+	return snippet, html.EscapeString(snippet)
 }
 
 func (h *PageHandler) Search(c *gin.Context) {
@@ -690,7 +722,8 @@ func (h *PageHandler) Search(c *gin.Context) {
 	}
 
 	var pages []model.Page
-	pattern := "%" + strings.ToLower(q) + "%"
+	likeEscaper := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+	pattern := "%" + likeEscaper.Replace(strings.ToLower(q)) + "%"
 	if err := h.DB.Where("site_id = ? AND deleted_at IS NULL AND (LOWER(title) LIKE ? OR LOWER(content) LIKE ?)",
 		siteID, pattern, pattern).
 		Order("updated_at desc").Find(&pages).Error; err != nil {

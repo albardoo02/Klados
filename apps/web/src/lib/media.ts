@@ -1,5 +1,3 @@
-import { API_BASE } from './api';
-
 const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 export type MediaImageAlign = 'left' | 'center' | 'right' | 'none';

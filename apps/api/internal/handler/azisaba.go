@@ -394,7 +394,7 @@ func (h *AuthHandler) AzisabaAuth(c *gin.Context) {
 		if rawToken != "" {
 			tok, err := jwt.Parse(rawToken, func(t *jwt.Token) (interface{}, error) {
 				return []byte(h.JWTSecret), nil
-			})
+			}, jwt.WithValidMethods([]string{"HS256"}))
 			if err == nil && tok.Valid {
 				if claims, ok := tok.Claims.(jwt.MapClaims); ok {
 					if sub, ok := claims["sub"].(string); ok {

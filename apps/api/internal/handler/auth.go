@@ -215,7 +215,7 @@ func (h *AuthHandler) ResendVerification(c *gin.Context) {
 			claims := jwt.MapClaims{}
 			if t, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (interface{}, error) {
 				return []byte(h.JWTSecret), nil
-			}); err == nil && t.Valid {
+			}, jwt.WithValidMethods([]string{"HS256"})); err == nil && t.Valid {
 				if sub, ok := claims["sub"].(string); ok {
 					userID = sub
 				}

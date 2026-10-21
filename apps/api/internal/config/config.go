@@ -25,6 +25,8 @@ type Config struct {
 	GithubClientSecret string
 	DiscordClientID    string
 	DiscordClientSecret string
+	// TrustedProxies はX-Forwarded-Forを信頼するプロキシ(カンマ区切りのIP/CIDR)。空の場合は設定しない
+	TrustedProxies string
 }
 
 func Load() *Config {
@@ -57,6 +59,7 @@ func Load() *Config {
 		GithubClientSecret: getEnv("GITHUB_CLIENT_SECRET", ""),
 		DiscordClientID:    getEnv("DISCORD_CLIENT_ID", ""),
 		DiscordClientSecret: getEnv("DISCORD_CLIENT_SECRET", ""),
+		TrustedProxies:     getEnv("TRUSTED_PROXIES", ""),
 	}
 }
 

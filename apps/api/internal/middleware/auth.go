@@ -49,7 +49,7 @@ func Auth(jwtSecret string, dbs ...*gorm.DB) gin.HandlerFunc {
 		claims := jwt.MapClaims{}
 		t, err := jwt.ParseWithClaims(token, claims, func(t *jwt.Token) (interface{}, error) {
 			return []byte(jwtSecret), nil
-		})
+		}, jwt.WithValidMethods([]string{"HS256"}))
 		if err == nil && t.Valid {
 			c.Set("user_id", claims["sub"])
 			c.Next()
@@ -77,7 +77,7 @@ func OptionalAuth(jwtSecret string, dbs ...*gorm.DB) gin.HandlerFunc {
 			claims := jwt.MapClaims{}
 			t, err := jwt.ParseWithClaims(token, claims, func(t *jwt.Token) (interface{}, error) {
 				return []byte(jwtSecret), nil
-			})
+			}, jwt.WithValidMethods([]string{"HS256"}))
 			if err == nil && t.Valid {
 				c.Set("user_id", claims["sub"])
 			} else if authenticateAPIKey(c, db, token) {

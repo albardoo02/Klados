@@ -25,6 +25,17 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 	}
 
 	r := gin.New()
+	if cfg.TrustedProxies != "" {
+		var proxies []string
+		for _, p := range strings.Split(cfg.TrustedProxies, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				proxies = append(proxies, p)
+			}
+		}
+		if err := r.SetTrustedProxies(proxies); err != nil {
+			log.Printf("[Security] invalid TRUSTED_PROXIES: %v", err)
+		}
+	}
 	r.Use(gin.Logger())
 	r.Use(gin.Recovery())
 
@@ -48,10 +59,14 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			}
 			// ローカルおよび正規ドメイン、Cloudflare Tunnel等のアクセスを安全に検証
 			lower := strings.ToLower(origin)
-			if lower == "https://klados.app" || strings.HasSuffix(lower, ".klados.app") ||
-				strings.HasSuffix(lower, ".trycloudflare.com") ||
-				strings.HasPrefix(lower, "http://localhost:") || lower == "http://localhost" ||
-				strings.HasPrefix(lower, "http://127.0.0.1:") || lower == "http://127.0.0.1" {
+			if lower == "https://klados.app" || strings.HasSuffix(lower, ".klados.app") {
+				return true
+			}
+			// 誰でも作成できるトンネルやローカルアドレスは、資格情報付きCORSのため本番では許可しない
+			if cfg.Environment != "production" &&
+				(strings.HasSuffix(lower, ".trycloudflare.com") ||
+					strings.HasPrefix(lower, "http://localhost:") || lower == "http://localhost" ||
+					strings.HasPrefix(lower, "http://127.0.0.1:") || lower == "http://127.0.0.1") {
 				return true
 			}
 			return false
