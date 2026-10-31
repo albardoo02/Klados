@@ -151,12 +151,15 @@ export default function DashboardPage() {
               <div className="flex items-center gap-2">
                 <input
                   placeholder="my-blog"
+                  minLength={3}
+                  maxLength={63}
                   value={form.slug}
                   onChange={(e) => setForm({ ...form, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') })}
                   className="flex-1 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm bg-transparent font-mono"
                 />
                 <span className="text-sm text-slate-500 font-mono">.klados.app</span>
               </div>
+              <p className="mt-1 text-xs text-slate-500">{t('dashboard.subdomain_hint')}</p>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -172,7 +175,7 @@ export default function DashboardPage() {
             <div className="flex gap-2 pt-2">
               <button
                 onClick={() => createMutation.mutate()}
-                disabled={createMutation.isPending || !form.title || !form.slug}
+                disabled={createMutation.isPending || !form.title || form.slug.length < 3}
                 className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-medium disabled:opacity-50 transition-colors"
               >
                 {createMutation.isPending ? t('dashboard.create_submitting') : t('dashboard.create_submit')}

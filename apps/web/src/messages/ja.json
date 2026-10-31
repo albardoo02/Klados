@@ -104,6 +104,7 @@
     "site_name_label": "サイト名",
     "site_name_placeholder": "例: マイ技術ブログ",
     "subdomain_label": "サブドメイン / スラッグ",
+    "subdomain_hint": "小文字英字・数字・ハイフンで3〜63文字",
     "description_label": "説明 (任意)",
     "description_placeholder": "サイトの概要や目的",
     "create_submit": "作成する",

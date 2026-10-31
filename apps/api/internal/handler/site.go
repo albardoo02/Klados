@@ -112,7 +112,7 @@ func (h *SiteHandler) Create(c *gin.Context) {
 	userID := c.GetString("user_id")
 	var req createSiteRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "サブドメインは3〜63文字、タイトルは必須です"})
 		return
 	}
 

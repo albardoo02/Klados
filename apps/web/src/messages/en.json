@@ -104,6 +104,7 @@
     "site_name_label": "Site name",
     "site_name_placeholder": "e.g. My Tech Blog",
     "subdomain_label": "Subdomain / slug",
+    "subdomain_hint": "3-63 characters: lowercase letters, numbers, and hyphens",
     "description_label": "Description (optional)",
     "description_placeholder": "What is this site about?",
     "create_submit": "Create",
