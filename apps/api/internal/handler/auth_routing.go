@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -724,6 +725,21 @@ type OAuthMatchContext struct {
 	Email    string
 }
 
+// 組織名またはサーバー名のいずれかが指定値と一致するかを判定
+func (ctx OAuthMatchContext) matchesOrgOrGuildName(value string) bool {
+	for _, o := range ctx.Orgs {
+		if strings.EqualFold(strings.TrimSpace(o), value) {
+			return true
+		}
+	}
+	for _, g := range ctx.Guilds {
+		if strings.EqualFold(strings.TrimSpace(g.Name), value) {
+			return true
+		}
+	}
+	return false
+}
+
 // 組織・サーバー・メールドメインによる振り分けルールの適用
 func (h *AuthHandler) applyRoutingRules(
 	user *model.User,
@@ -825,7 +841,7 @@ func (h *AuthHandler) applyRoutingRulesContext(
 			}
 		case "azisaba_role":
 			cleanMatch := strings.ToLower(strings.TrimSpace(matchVal))
-			if strings.EqualFold(strings.ToLower(ctx.Org), cleanMatch) || strings.EqualFold(strings.ToLower(ctx.GuildName), cleanMatch) {
+			if ctx.matchesOrgOrGuildName(cleanMatch) {
 				matched = true
 			}
 			if !matched && user != nil && user.ID != uuid.Nil && h.DB != nil {
@@ -854,7 +870,7 @@ func (h *AuthHandler) applyRoutingRulesContext(
 			}
 		case "azisaba_group":
 			cleanMatch := strings.ToLower(strings.TrimSpace(matchVal))
-			if strings.EqualFold(strings.ToLower(ctx.Org), cleanMatch) || strings.EqualFold(strings.ToLower(ctx.GuildName), cleanMatch) {
+			if ctx.matchesOrgOrGuildName(cleanMatch) {
 				matched = true
 			}
 			if !matched && user != nil && user.ID != uuid.Nil && h.DB != nil {
