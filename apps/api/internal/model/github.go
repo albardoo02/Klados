@@ -38,6 +38,7 @@ type GitHubConnection struct {
 	Branch            string         `json:"branch"`
 	ContentRoot       string         `json:"content_root"`
 	PrivateVisibility string         `gorm:"default:members" json:"private_visibility"`
+	AllowWrite        bool           `json:"allow_write"` // Klados での編集を GitHub へコミットする
 	Status            string         `gorm:"default:idle" json:"status"`
 	SyncStartedAt     *time.Time     `json:"sync_started_at,omitempty"`
 	ResyncRequested   bool           `gorm:"default:false" json:"-"`

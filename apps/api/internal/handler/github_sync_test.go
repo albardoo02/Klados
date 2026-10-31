@@ -6,7 +6,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -145,17 +144,28 @@ type fakeGitHub struct {
 	tokens    []map[string]any
 	blobCalls int
 	failBlobs bool
+
+	// 書き込み系の状態
+	blobs        map[string][]byte
+	pendingTrees map[string]map[string][]byte
+	pendingRoots map[string]string
+	commits      []fakeCommit
+	protected    bool
+	readOnlyApp  bool
+	raceOnce     func()
 }
 
-func gitBlobSHA(content []byte) string {
-	h := sha1.New()
-	fmt.Fprintf(h, "blob %d\x00", len(content))
-	h.Write(content)
-	return hex.EncodeToString(h.Sum(nil))
+type fakeCommit struct {
+	Message string
+	Author  map[string]any
+	Tree    map[string][]byte
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
-	f := &fakeGitHub{files: map[string][]byte{}, commit: 1}
+	f := &fakeGitHub{
+		files: map[string][]byte{}, commit: 1, blobs: map[string][]byte{},
+		pendingTrees: map[string]map[string][]byte{}, pendingRoots: map[string]string{},
+	}
 	mux := http.NewServeMux()
 	writeJSON := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -166,7 +176,13 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
 		f.tokens = append(f.tokens, body)
+		perms, _ := body["permissions"].(map[string]any)
+		denied := f.readOnlyApp && perms["contents"] == "write"
 		f.mu.Unlock()
+		if denied {
+			http.Error(w, `{"message":"The permissions requested are not granted to this installation."}`, http.StatusUnprocessableEntity)
+			return
+		}
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ey") {
 			http.Error(w, `{"message":"bad jwt"}`, http.StatusUnauthorized)
 			return
@@ -198,7 +214,8 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		writeJSON(w, map[string]any{"commit": map[string]any{"sha": fmt.Sprintf("commit%d", f.commit)}})
+		sha := fmt.Sprintf("commit%d", f.commit)
+		writeJSON(w, map[string]any{"commit": map[string]any{"sha": sha, "commit": map[string]any{"tree": map[string]any{"sha": "tree-" + sha}}}})
 	})
 	mux.HandleFunc("GET /repos/acme/wiki/git/trees/{sha}", func(w http.ResponseWriter, r *http.Request) {
 		if !requireToken(w, r) {
@@ -234,6 +251,10 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 				return
 			}
 		}
+		if content, ok := f.blobs[r.PathValue("sha")]; ok {
+			writeJSON(w, map[string]any{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(content)})
+			return
+		}
 		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
 	})
 	mux.HandleFunc("GET /repos/acme/wiki/compare/{spec}", func(w http.ResponseWriter, r *http.Request) {
@@ -245,14 +266,126 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 		}
 		writeJSON(w, map[string]any{"files": files})
 	})
+	mux.HandleFunc("GET /repos/acme/wiki/contents/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		if !requireToken(w, r) {
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		content, ok := f.files[r.PathValue("path")]
+		if !ok {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		writeJSON(w, map[string]any{"sha": gitBlobSHA(content)})
+	})
+	mux.HandleFunc("POST /repos/acme/wiki/git/trees", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			BaseTree string           `json:"base_tree"`
+			Tree     []map[string]any `json:"tree"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		next := map[string][]byte{}
+		for p, c := range f.files {
+			next[p] = c
+		}
+		for _, entry := range body.Tree {
+			p := entry["path"].(string)
+			if content, ok := entry["content"].(string); ok {
+				next[p] = []byte(content)
+				continue
+			}
+			sha, ok := entry["sha"].(string)
+			if !ok {
+				delete(next, p)
+				continue
+			}
+			found := false
+			for _, c := range f.files {
+				if gitBlobSHA(c) == sha {
+					next[p], found = c, true
+				}
+			}
+			if c, ok := f.blobs[sha]; ok && !found {
+				next[p], found = c, true
+			}
+			if !found {
+				http.Error(w, `{"message":"unknown blob"}`, http.StatusUnprocessableEntity)
+				return
+			}
+		}
+		id := fmt.Sprintf("newtree%d", len(f.pendingTrees))
+		f.pendingTrees[id] = next
+		writeJSON(w, map[string]any{"sha": id})
+	})
+	mux.HandleFunc("POST /repos/acme/wiki/git/commits", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Message string         `json:"message"`
+			Tree    string         `json:"tree"`
+			Parents []string       `json:"parents"`
+			Author  map[string]any `json:"author"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		id := fmt.Sprintf("pending%d", len(f.commits)+len(f.pendingRoots))
+		f.pendingRoots[id] = body.Parents[0] + "|" + body.Tree + "|" + body.Message
+		f.commits = append(f.commits, fakeCommit{Message: body.Message, Author: body.Author})
+		writeJSON(w, map[string]any{"sha": id})
+	})
+	mux.HandleFunc("PATCH /repos/acme/wiki/git/refs/heads/{branch}", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			SHA   string `json:"sha"`
+			Force bool   `json:"force"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if race := f.takeRace(); race != nil {
+			race()
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.protected {
+			http.Error(w, `{"message":"Required status check is expected."}`, http.StatusUnprocessableEntity)
+			return
+		}
+		if body.Force {
+			http.Error(w, `{"message":"force is not allowed in this test"}`, http.StatusBadRequest)
+			return
+		}
+		parts := strings.SplitN(f.pendingRoots[body.SHA], "|", 3)
+		if parts[0] != fmt.Sprintf("commit%d", f.commit) {
+			http.Error(w, `{"message":"Update is not a fast forward"}`, http.StatusUnprocessableEntity)
+			return
+		}
+		for _, c := range f.files {
+			f.blobs[gitBlobSHA(c)] = c
+		}
+		f.files = f.pendingTrees[parts[1]]
+		f.commit++
+		f.commits[len(f.commits)-1].Tree = f.files
+		writeJSON(w, map[string]any{"ref": "ok"})
+	})
 	f.server = httptest.NewServer(mux)
 	t.Cleanup(f.server.Close)
 	return f
 }
 
+func (f *fakeGitHub) takeRace() func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	race := f.raceOnce
+	f.raceOnce = nil
+	return race
+}
+
 func (f *fakeGitHub) set(files map[string]string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for _, c := range f.files {
+		f.blobs[gitBlobSHA(c)] = c
+	}
 	f.files = map[string][]byte{}
 	for p, c := range files {
 		f.files[p] = []byte(c)
@@ -393,6 +526,8 @@ func newSyncEnv(t *testing.T, private bool) *syncEnv {
 	protected.GET("/pages/:id", pageH.Get)
 	protected.PATCH("/pages/:id", pageH.Update)
 	protected.DELETE("/pages/:id", pageH.Delete)
+	protected.POST("/pages/:id/restore", pageH.Restore)
+	protected.POST("/pages/:id/revert/:ver", pageH.Revert)
 	protected.GET("/sites/:id/github", h.GetConnection)
 	protected.POST("/sites/:id/github", h.Connect)
 	protected.DELETE("/sites/:id/github", h.Disconnect)

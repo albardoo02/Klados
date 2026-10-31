@@ -233,7 +233,16 @@ func (c *Client) appJWT() (string, error) {
 // InstallationToken はリポジトリ1つ・読み取り専用に絞ったインストールトークンを返す。
 // トークンは失効の5分前までメモリにキャッシュされ、永続化されない。
 func (c *Client) InstallationToken(ctx context.Context, installationID, repoID int64) (string, error) {
-	cacheKey := fmt.Sprintf("%d/%d", installationID, repoID)
+	return c.installationToken(ctx, installationID, repoID, "read")
+}
+
+// InstallationWriteToken はリポジトリ1つへの書き込み用トークンを返す。コミットする時だけ使う。
+func (c *Client) InstallationWriteToken(ctx context.Context, installationID, repoID int64) (string, error) {
+	return c.installationToken(ctx, installationID, repoID, "write")
+}
+
+func (c *Client) installationToken(ctx context.Context, installationID, repoID int64, contents string) (string, error) {
+	cacheKey := fmt.Sprintf("%d/%d/%s", installationID, repoID, contents)
 	c.mu.Lock()
 	cached, ok := c.tokens[cacheKey]
 	c.mu.Unlock()
@@ -251,7 +260,7 @@ func (c *Client) InstallationToken(ctx context.Context, installationID, repoID i
 	}
 	err = c.do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", installationID), appToken, map[string]any{
 		"repository_ids": []int64{repoID},
-		"permissions":    map[string]string{"contents": "read", "metadata": "read"},
+		"permissions":    map[string]string{"contents": contents, "metadata": "read"},
 	}, &out)
 	if err != nil {
 		return "", err
@@ -290,16 +299,117 @@ func repoPath(fullName string) string {
 
 // BranchHead はブランチ先頭のコミット SHA を返す
 func (c *Client) BranchHead(ctx context.Context, token, fullName, branch string) (string, error) {
+	head, _, err := c.Branch(ctx, token, fullName, branch)
+	return head, err
+}
+
+// Branch はブランチ先頭のコミット SHA とそのツリー SHA を返す
+func (c *Client) Branch(ctx context.Context, token, fullName, branch string) (commitSHA, treeSHA string, err error) {
 	var out struct {
 		Commit struct {
-			SHA string `json:"sha"`
+			SHA    string `json:"sha"`
+			Commit struct {
+				Tree struct {
+					SHA string `json:"sha"`
+				} `json:"tree"`
+			} `json:"commit"`
 		} `json:"commit"`
 	}
 	path := fmt.Sprintf("/repos/%s/branches/%s", repoPath(fullName), url.PathEscape(branch))
 	if err := c.do(ctx, http.MethodGet, path, token, nil, &out); err != nil {
+		return "", "", err
+	}
+	return out.Commit.SHA, out.Commit.Commit.Tree.SHA, nil
+}
+
+// FileSHA は ref 時点のファイルの blob SHA を返す。ファイルがなければ空文字を返す。
+func (c *Client) FileSHA(ctx context.Context, token, fullName, filePath, ref string) (string, error) {
+	segments := strings.Split(filePath, "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	var out struct {
+		SHA string `json:"sha"`
+	}
+	path := fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repoPath(fullName), strings.Join(segments, "/"), url.QueryEscape(ref))
+	err := c.do(ctx, http.MethodGet, path, token, nil, &out)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+		return "", nil
+	}
+	return out.SHA, err
+}
+
+// CommitAuthor はコミットの作者
+type CommitAuthor struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// TreeChange は1コミットに含めるファイルの変更。Content で内容を、SHA で既存の blob を指定する。
+type TreeChange struct {
+	Path    string
+	Content string
+	SHA     string
+	Mode    string
+	Type    string
+	Delete  bool
+}
+
+// ErrNotFastForward はコミット作成中にブランチが進み、更新できなかったことを表す
+var ErrNotFastForward = errors.New("branch moved during commit")
+
+// CommitChanges は parent の上に変更を1コミットとして積み、ブランチを早送りする。
+// force は使わないので、他の人のコミットを上書きすることはない。
+func (c *Client) CommitChanges(ctx context.Context, token, fullName, branch, parent, baseTree, message string, author CommitAuthor, changes []TreeChange) (string, error) {
+	tree := make([]map[string]any, 0, len(changes))
+	for _, change := range changes {
+		mode, kind := change.Mode, change.Type
+		if mode == "" {
+			mode = "100644"
+		}
+		if kind == "" {
+			kind = "blob"
+		}
+		entry := map[string]any{"path": change.Path, "mode": mode, "type": kind}
+		switch {
+		case change.Delete:
+			entry["sha"] = nil
+		case change.SHA != "":
+			entry["sha"] = change.SHA
+		default:
+			entry["content"] = change.Content
+		}
+		tree = append(tree, entry)
+	}
+	var newTree struct {
+		SHA string `json:"sha"`
+	}
+	base := "/repos/" + repoPath(fullName) + "/git"
+	if err := c.do(ctx, http.MethodPost, base+"/trees", token, map[string]any{"base_tree": baseTree, "tree": tree}, &newTree); err != nil {
 		return "", err
 	}
-	return out.Commit.SHA, nil
+	var commit struct {
+		SHA string `json:"sha"`
+	}
+	err := c.do(ctx, http.MethodPost, base+"/commits", token, map[string]any{
+		"message": message,
+		"tree":    newTree.SHA,
+		"parents": []string{parent},
+		"author":  author,
+	}, &commit)
+	if err != nil {
+		return "", err
+	}
+	err = c.do(ctx, http.MethodPatch, base+"/refs/heads/"+url.PathEscape(branch), token, map[string]any{"sha": commit.SHA, "force": false}, nil)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnprocessableEntity && strings.Contains(strings.ToLower(apiErr.Message), "fast forward") {
+		return "", ErrNotFastForward
+	}
+	if err != nil {
+		return "", err
+	}
+	return commit.SHA, nil
 }
 
 // TreeEntry は Git ツリーの1エントリ

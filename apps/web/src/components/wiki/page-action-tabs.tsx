@@ -55,6 +55,7 @@ interface PageActionTabsProps {
     updated_by?: PageAuthorSummary;
     source?: string;
     source_url?: string;
+    source_editable?: boolean;
   };
   site: {
     id: string;
@@ -109,8 +110,8 @@ export function PageActionTabs({
   const editHref = isCrossHost
     ? `${getMainPortalUrl()}/dashboard/pages/${page.id}/edit`
     : `/dashboard/pages/${page.id}/edit`;
-  // GitHub を正とするページの編集先は GitHub。Klados 上の移動・削除も提供しない
-  const isGitHubManaged = page.source === 'github';
+  // コミットできない GitHub 管理ページの編集先は GitHub。Klados 上の移動・削除も提供しない
+  const isGitHubReadOnly = page.source === 'github' && !page.source_editable;
 
   // トースト表示タイマー
   const showToast = (msg: string) => {
@@ -235,7 +236,7 @@ export function PageActionTabs({
             </span>
 
             {/* 編集タブ (関係者・編集権限がある場合のみ表示) */}
-            {isGitHubManaged && page.source_url ? (
+            {isGitHubReadOnly && page.source_url ? (
               <a
                 href={page.source_url}
                 target="_blank"
@@ -471,7 +472,7 @@ export function PageActionTabs({
                 </div>
 
                 {/* グループ 3: 管理者・編集者アクション */}
-                {canEdit && !isGitHubManaged && (
+                {canEdit && !isGitHubReadOnly && (
                   <div className="py-1">
                     <button
                       type="button"

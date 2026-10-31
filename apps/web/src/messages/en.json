@@ -229,6 +229,8 @@
     "visibility_help": "Changes to the repository visibility are followed automatically. Add draft: true to the frontmatter of a file to keep it unpublished.",
     "private_public_option": "Publish pages even though the repository is private (keep only the source private)",
     "confirm_public": "Anyone will be able to read the content of this private repository. Continue?",
+    "allow_write": "Commit edits made in Klados to GitHub",
+    "allow_write_help": "Saving commits with the App's permission, without checking the editor's own GitHub access. Be careful who gets edit access to this site. Turn this off to edit on GitHub only.",
     "branch": "Branch",
     "content_root": "Folder to sync",
     "content_root_placeholder": "Empty for the whole repository (e.g. docs)",
@@ -249,7 +251,7 @@
     "connect_and_sync": "Connect and start syncing",
     "back_to_settings": "Back to site settings",
     "back_to_site": "Back to pages",
-    "managed_notice": "This page is managed in a GitHub repository. Edit it on GitHub and the change will be reflected here.",
+    "managed_notice": "This page is managed in a GitHub repository. Commits from Klados are turned off for this connection, so edit it on GitHub.",
     "edit_on_github": "Edit on GitHub",
     "members_only": "Members only"
   }

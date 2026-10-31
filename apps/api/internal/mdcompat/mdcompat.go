@@ -6,6 +6,8 @@
 package mdcompat
 
 import (
+	"bytes"
+	"errors"
 	"net/url"
 	"path"
 	"regexp"
@@ -20,15 +22,22 @@ type Meta struct {
 	Categories []string
 	Draft      bool
 	Position   *int
+	// RawHeader は本文より前の部分（BOM・frontmatter・直後の空行）。書き戻しに使う
+	RawHeader string
+	// CRLF は元のファイルの改行が CRLF だったことを示す
+	CRLF bool
 }
 
 // ParseFrontmatter は frontmatter を分離して Meta と本文を返す。
 // YAML として解釈できない場合は通常の本文として扱い、ok=false を返す。
 func ParseFrontmatter(raw string) (meta Meta, body string, ok bool) {
-	text := strings.TrimPrefix(raw, string(rune(0xFEFF)))
+	text := strings.TrimPrefix(raw, bom)
+	bomPrefix := raw[:len(raw)-len(text)]
+	crlf := strings.Contains(text, "\r\n")
 	text = strings.ReplaceAll(text, "\r\n", "\n")
+	meta.RawHeader, meta.CRLF = bomPrefix, crlf
 	if !strings.HasPrefix(text, "---\n") {
-		return Meta{}, text, true
+		return meta, text, true
 	}
 	rest := text[len("---\n"):]
 	end := -1
@@ -40,16 +49,17 @@ func ParseFrontmatter(raw string) (meta Meta, body string, ok bool) {
 		end = len(rest) - len("---")
 	}
 	if end < 0 {
-		return Meta{}, text, true
+		return meta, text, true
 	}
 
 	var fm map[string]any
 	if err := yaml.Unmarshal([]byte(rest[:end]), &fm); err != nil {
-		return Meta{}, text, false
+		return meta, text, false
 	}
 	body = strings.TrimPrefix(rest[end:], "---")
 	body = strings.TrimPrefix(body, "\n")
 	body = strings.TrimLeft(body, "\n")
+	meta.RawHeader = bomPrefix + text[:len(text)-len(body)]
 
 	if s, isStr := fm["title"].(string); isStr {
 		meta.Title = strings.TrimSpace(s)
@@ -72,6 +82,116 @@ func ParseFrontmatter(raw string) (meta Meta, body string, ok bool) {
 		meta.Position = &p
 	}
 	return meta, body, true
+}
+
+const bom = "\xef\xbb\xbf"
+
+// FrontmatterChange は frontmatter への変更。nil の項目には触れない。
+type FrontmatterChange struct {
+	Title      *string
+	Categories *[]string
+	Draft      *bool
+}
+
+// IsEmpty は変更がないことを返す
+func (c FrontmatterChange) IsEmpty() bool {
+	return c.Title == nil && c.Categories == nil && c.Draft == nil
+}
+
+// UpdateFrontmatter は RawHeader の指定した項目だけを書き換える。他のキーや順序、コメントは保つ。
+func UpdateFrontmatter(header string, change FrontmatterChange) (string, error) {
+	text := strings.TrimPrefix(header, bom)
+	prefix := header[:len(header)-len(text)]
+
+	var doc yaml.Node
+	trailing := "\n"
+	if strings.HasPrefix(text, "---\n") {
+		rest := text[len("---\n"):]
+		end := 0
+		if !strings.HasPrefix(rest, "---") {
+			idx := strings.Index(rest, "\n---")
+			if idx < 0 {
+				return "", errors.New("frontmatter is not closed")
+			}
+			end = idx + 1
+		}
+		trailing = strings.TrimPrefix(strings.TrimPrefix(rest[end:], "---"), "\n")
+		if err := yaml.Unmarshal([]byte(rest[:end]), &doc); err != nil {
+			return "", err
+		}
+	}
+	if doc.Kind == 0 {
+		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
+	}
+	mapping := doc.Content[0]
+	if mapping.Kind != yaml.MappingNode {
+		return "", errors.New("frontmatter is not a mapping")
+	}
+
+	if change.Title != nil {
+		setMappingValue(mapping, "title", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: *change.Title})
+	}
+	if change.Categories != nil {
+		deleteMappingKey(mapping, "category")
+		if len(*change.Categories) == 0 {
+			deleteMappingKey(mapping, "categories")
+		} else {
+			seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+			for _, name := range *change.Categories {
+				seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name})
+			}
+			setMappingValue(mapping, "categories", seq)
+		}
+	}
+	if change.Draft != nil {
+		deleteMappingKey(mapping, "published")
+		deleteMappingKey(mapping, "status")
+		if *change.Draft {
+			setMappingValue(mapping, "draft", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+		} else {
+			deleteMappingKey(mapping, "draft")
+		}
+	}
+
+	if len(mapping.Content) == 0 {
+		return prefix, nil
+	}
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return "", err
+	}
+	_ = enc.Close()
+	return prefix + "---\n" + buf.String() + "---\n" + trailing, nil
+}
+
+func setMappingValue(mapping *yaml.Node, key string, value *yaml.Node) {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			mapping.Content[i+1] = value
+			return
+		}
+	}
+	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
+}
+
+func deleteMappingKey(mapping *yaml.Node, key string) {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			mapping.Content = append(mapping.Content[:i], mapping.Content[i+2:]...)
+			return
+		}
+	}
+}
+
+// JoinDocument は書き戻す内容を組み立てる。元の改行コードを保ち、余計な差分を出さない。
+func JoinDocument(header, body string, crlf bool) []byte {
+	text := header + body
+	if crlf {
+		text = strings.ReplaceAll(text, "\n", "\r\n")
+	}
+	return []byte(text)
 }
 
 func stringList(v any) []string {

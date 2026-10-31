@@ -142,3 +142,57 @@ func TestToGitHubSafeRejectsUnsafeStyle(t *testing.T) {
 		t.Errorf("unsafe color must be left as is: %q", out)
 	}
 }
+
+func TestUpdateFrontmatter(t *testing.T) {
+	title, draftOn, draftOff := "新: 題", true, false
+	cats := []string{"a", "b"}
+	none := []string{}
+
+	got, err := UpdateFrontmatter("---\n# comment\nkeep: 1\ntitle: old\ndraft: true\n---\n\n", FrontmatterChange{Title: &title, Draft: &draftOff})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "---\n# comment\nkeep: 1\ntitle: '新: 題'\n---\n\n" {
+		t.Errorf("update: %q", got)
+	}
+
+	if got, _ := UpdateFrontmatter("", FrontmatterChange{Draft: &draftOn, Categories: &cats}); got != "---\ncategories:\n  - a\n  - b\ndraft: true\n---\n\n" {
+		t.Errorf("create: %q", got)
+	}
+
+	// 全部消えたら frontmatter ごと外す
+	if got, _ := UpdateFrontmatter("---\ndraft: true\ncategories: [x]\n---\n\n", FrontmatterChange{Draft: &draftOff, Categories: &none}); got != "" {
+		t.Errorf("empty: %q", got)
+	}
+	// 公開時に published / status も取り除く
+	if got, _ := UpdateFrontmatter("---\npublished: false\nstatus: draft\nk: v\n---\n", FrontmatterChange{Draft: &draftOff}); got != "---\nk: v\n---\n" {
+		t.Errorf("published: %q", got)
+	}
+	// BOM を保つ
+	if got, _ := UpdateFrontmatter("\xef\xbb\xbf---\nk: v\n---\n", FrontmatterChange{Draft: &draftOn}); !strings.HasPrefix(got, "\xef\xbb\xbf---\n") {
+		t.Errorf("bom: %q", got)
+	}
+	// 値がマッピング以外なら壊さずエラー
+	if _, err := UpdateFrontmatter("---\n- a\n---\n", FrontmatterChange{Draft: &draftOn}); err == nil {
+		t.Error("sequence frontmatter must fail")
+	}
+}
+
+func TestRawHeaderRoundTrip(t *testing.T) {
+	for _, in := range []string{
+		"# plain\n",
+		"---\ntitle: T\n---\n\n\nbody\n",
+		"---\r\ntitle: T\r\n---\r\n\r\nbody\r\n",
+		"\xef\xbb\xbf---\nk: v\n---\nbody",
+		"\xef\xbb\xbfplain",
+		"---\n---\nbody",
+	} {
+		meta, body, ok := ParseFrontmatter(in)
+		if !ok {
+			t.Fatalf("parse %q", in)
+		}
+		if got := string(JoinDocument(meta.RawHeader, body, meta.CRLF)); got != in {
+			t.Errorf("round trip %q -> %q", in, got)
+		}
+	}
+}

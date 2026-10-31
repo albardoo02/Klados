@@ -2,6 +2,7 @@
 
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import { GitHubManagedNotice } from '@/components/wiki/github-managed-notice';
+import { GitHubConflictModal, GitHubConflict } from '@/components/wiki/github-conflict-modal';
 import {commentsApi, mediaApi, pagesApi, PageVersion, sitesApi, categoriesApi, CategorySummary} from '@/lib/api';
 import {useParams, useRouter} from 'next/navigation';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -861,26 +862,99 @@ export default function PageEditPage() {
     }
   }, [page]);
 
+  // GitHub 管理ページ: 編集を始めた時点の blob SHA。同期で DB が更新されても動かさないことで、
+  // 見ていない GitHub 側の変更を上書きせず衝突として検出できる
+  const isGitHubPage = page?.source === 'github';
+  const baseShaRef = useRef<string | undefined>(undefined);
+  const [commitMessage, setCommitMessage] = useState('');
+  const [githubConflict, setGithubConflict] = useState<GitHubConflict | null>(null);
+  const [githubError, setGithubError] = useState<string | null>(null);
+  const [githubMergedNotice, setGithubMergedNotice] = useState(false);
+  useEffect(() => {
+    if (page?.source_sha && baseShaRef.current === undefined) {
+      baseShaRef.current = page.source_sha;
+    }
+  }, [page?.source_sha]);
+
+  // 本文以外のコミット後に基準を進める。未確認の GitHub 側の変更があるときは進めない
+  const advanceBaseSha = (res: any, previous?: string) => {
+    const next = res?.data?.data?.source_sha;
+    if (next && baseShaRef.current === previous) {
+      baseShaRef.current = next;
+    }
+  };
+
+  const handleGitHubError = (err: any, content?: string) => {
+    const data = err?.response?.data;
+    if (data?.code === 'github_conflict' && content !== undefined) {
+      setGithubConflict({
+        mine: content,
+        remote: data.remote_content ?? '',
+        remoteSha: data.remote_sha ?? '',
+        message: data.error,
+        segments: data.segments ?? null,
+      });
+    } else {
+      setGithubError(data?.error || err?.message || 'GitHub へのコミットに失敗しました');
+    }
+  };
+
   const updateMutation = useMutation({
-    mutationFn: (content: string) =>
-      pagesApi.update(id, { content, categories: pageCategories }),
-    onSuccess: () => {
+    mutationFn: ({ content, baseSha }: { content: string; baseSha?: string }) =>
+      pagesApi.update(
+        id,
+        isGitHubPage
+          ? { content, categories: pageCategories, base_sha: baseSha ?? baseShaRef.current, commit_message: commitMessage.trim() || undefined }
+          : { content, categories: pageCategories }
+      ),
+    onSuccess: (res, variables) => {
       setSaved(true);
+      if (isGitHubPage) {
+        const merged = Boolean(res?.data?.merged);
+        const mergedContent: string | undefined = res?.data?.data?.content;
+        const stillSameDoc = viewRef.current?.state.doc.toString() === variables.content;
+        if (merged && mergedContent !== undefined && viewRef.current && stillSameDoc) {
+          // GitHub 側の変更を取り込んだ結果をエディタへ反映する
+          viewRef.current.dispatch({
+            changes: { from: 0, to: viewRef.current.state.doc.length, insert: mergedContent },
+          });
+          setPreview(mergedContent);
+          setGithubMergedNotice(true);
+          setTimeout(() => setGithubMergedNotice(false), 6000);
+        }
+        // 保存中に入力が続いていた場合、統合結果はエディタに入っていない。基準を進めると
+        // 次の保存で GitHub 側の変更を消してしまうので、元の基準のまま次回も統合する
+        if (!merged || stillSameDoc) {
+          baseShaRef.current = res?.data?.data?.source_sha ?? baseShaRef.current;
+        } else {
+          setSaved(false);
+        }
+        setCommitMessage('');
+        setGithubError(null);
+        setGithubConflict(null);
+      }
       queryClient.invalidateQueries({ queryKey: ['page', id] });
       queryClient.invalidateQueries({ queryKey: ['page-versions', id] });
       if (page?.site_id) {
         queryClient.invalidateQueries({ queryKey: ['site-categories', page.site_id] });
       }
     },
+    onError: (err: any, variables) => {
+      if (isGitHubPage) handleGitHubError(err, variables.content);
+    },
   });
 
   const saveCategoriesImmediately = (nextCats: string[]) => {
     setPageCategories(nextCats);
-    pagesApi.update(id, { categories: nextCats }).then(() => {
+    const previousSha = page?.source_sha;
+    pagesApi.update(id, { categories: nextCats }).then((res) => {
+      advanceBaseSha(res, previousSha);
       queryClient.invalidateQueries({ queryKey: ['page', id] });
       if (page?.site_id) {
         queryClient.invalidateQueries({ queryKey: ['site-categories', page.site_id] });
       }
+    }).catch((err) => {
+      if (isGitHubPage) handleGitHubError(err);
     });
   };
 
@@ -903,7 +977,13 @@ export default function PageEditPage() {
 
   const publishMutation = useMutation({
     mutationFn: (status: 'published' | 'draft') => pagesApi.update(id, { status }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['page', id] }),
+    onSuccess: (res) => {
+      advanceBaseSha(res, page?.source_sha);
+      queryClient.invalidateQueries({ queryKey: ['page', id] });
+    },
+    onError: (err: any) => {
+      if (isGitHubPage) handleGitHubError(err);
+    },
   });
 
   // サイト内既存カテゴリの取得
@@ -1856,7 +1936,7 @@ export default function PageEditPage() {
       if (saved && currentDoc === (page?.content ?? '')) {
         return;
       }
-      updateMutation.mutate(currentDoc);
+      updateMutation.mutate({ content: currentDoc });
     }
   };
 
@@ -1866,7 +1946,7 @@ export default function PageEditPage() {
       const currentDoc = viewRef.current.state.doc.toString();
       const lines = viewRef.current.state.doc.lines;
       if (!saved || currentDoc !== (page?.content ?? '')) {
-        updateMutation.mutate(currentDoc);
+        updateMutation.mutate({ content: currentDoc });
         setNanoStatusMessage(`[ ${lines} 行を書き込みました ]`);
       } else {
         setNanoStatusMessage(`[ 変更はありません (${lines} 行) ]`);
@@ -2351,20 +2431,29 @@ export default function PageEditPage() {
     }
   };
 
-  // 自動保存 (5秒ごと)
+  // GitHub 管理ページは自動保存しないので、未コミットのまま離れる前に警告する
   useEffect(() => {
+    if (!isGitHubPage || saved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isGitHubPage, saved]);
+
+  // 自動保存 (5秒ごと)。GitHub 管理ページは保存がコミットになるため、明示的な保存のみ
+  useEffect(() => {
+    if (isGitHubPage) return;
     const timer = setInterval(() => {
       if (!saved && viewRef.current) {
         const currentDoc = viewRef.current.state.doc.toString();
         if (currentDoc !== (page?.content ?? '')) {
-          updateMutation.mutate(currentDoc);
+          updateMutation.mutate({ content: currentDoc });
         } else {
           setSaved(true);
         }
       }
     }, 5000);
     return () => clearInterval(timer);
-  }, [saved, page?.content, updateMutation]);
+  }, [saved, page?.content, updateMutation, isGitHubPage]);
 
 
   // バージョン復元処理
@@ -2380,8 +2469,11 @@ export default function PageEditPage() {
     try {
       setIsReverting(true);
       try {
-        await pagesApi.revert(id, targetVer.version);
+        const res = await pagesApi.revert(id, targetVer.version);
+        if (isGitHubPage) baseShaRef.current = res?.data?.data?.source_sha ?? baseShaRef.current;
       } catch (err) {
+        // GitHub 管理ページの失敗は衝突や権限の問題なので、別の経路で再試行しない
+        if (isGitHubPage) throw err;
         console.warn('Direct revert API fallback to update:', err);
         await pagesApi.update(id, { content: targetVer.content });
       }
@@ -2564,13 +2656,60 @@ export default function PageEditPage() {
       : `${getSitePublicUrl(site)}/${page.slug}`
     : null;
 
-  // GitHub を正とするページは編集しても次回の同期で失われるため、読み取り専用で表示する
-  if (page?.source === 'github') {
+  // コミットを許可していない連携のページは、編集しても反映できないので読み取り専用で表示する
+  if (page?.source === 'github' && !page.source_editable) {
     return <GitHubManagedNotice page={page} siteSlug={site?.slug} />;
   }
 
   return (
     <div className="h-screen flex flex-col bg-background text-foreground">
+      {githubError && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 max-w-lg bg-rose-600 text-white px-4 py-2 rounded-xl shadow-lg flex items-start gap-2 text-xs font-semibold">
+          <span className="flex-1 break-words">{githubError}</span>
+          <button type="button" onClick={() => setGithubError(null)} className="cursor-pointer underline shrink-0">
+            閉じる
+          </button>
+        </div>
+      )}
+      {githubMergedNotice && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-blue-600 text-white px-4 py-2 rounded-xl shadow-lg text-xs font-semibold">
+          GitHub 側の変更を取り込んでコミットしました。内容を確認してください
+        </div>
+      )}
+      {githubConflict && (
+        <GitHubConflictModal
+          conflict={githubConflict}
+          isSaving={updateMutation.isPending}
+          onLoadRemote={() => {
+            if (viewRef.current) {
+              viewRef.current.dispatch({
+                changes: { from: 0, to: viewRef.current.state.doc.length, insert: githubConflict.remote },
+              });
+            }
+            setPreview(githubConflict.remote);
+            baseShaRef.current = githubConflict.remoteSha;
+            setSaved(true);
+            setGithubConflict(null);
+            queryClient.invalidateQueries({ queryKey: ['page', id] });
+          }}
+          onOverwrite={() =>
+            updateMutation.mutate({
+              content: viewRef.current ? viewRef.current.state.doc.toString() : githubConflict.mine,
+              baseSha: githubConflict.remoteSha,
+            })
+          }
+          onResolve={(resolved) => {
+            if (viewRef.current) {
+              viewRef.current.dispatch({
+                changes: { from: 0, to: viewRef.current.state.doc.length, insert: resolved },
+              });
+            }
+            setPreview(resolved);
+            updateMutation.mutate({ content: resolved, baseSha: githubConflict.remoteSha });
+          }}
+          onClose={() => setGithubConflict(null)}
+        />
+      )}
       {/* 復元成功メッセージトースト */}
       {revertSuccessMsg && (
         <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-emerald-600 text-white px-4 py-2 rounded-xl shadow-lg flex items-center gap-2 text-xs font-semibold animate-in fade-in-0 slide-in-from-top-2">
@@ -2996,19 +3135,30 @@ export default function PageEditPage() {
               </button>
             </div>
 
+            {/* コミットメッセージ (GitHub 管理ページのみ) */}
+            {isGitHubPage && (
+              <input
+                value={commitMessage}
+                onChange={(e) => setCommitMessage(e.target.value)}
+                placeholder="コミットメッセージ (任意)"
+                aria-label="コミットメッセージ"
+                className="hidden md:block w-44 px-2.5 py-1.5 text-xs bg-background border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            )}
+
             {/* 保存ボタン */}
             <button
               onClick={handleManualSave}
               disabled={saved || updateMutation.isPending}
               className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-xs bg-secondary hover:bg-secondary/80 text-secondary-foreground rounded-lg disabled:opacity-40 transition-colors font-medium cursor-pointer whitespace-nowrap shrink-0"
-              title="ページを保存 (Ctrl+S / Cmd+S)"
+              title={isGitHubPage ? 'GitHub へコミット (Ctrl+S / Cmd+S)' : 'ページを保存 (Ctrl+S / Cmd+S)'}
             >
               {updateMutation.isPending ? (
                 <Loader2 className="size-3.5 animate-spin shrink-0" />
               ) : (
                 <Save className="size-3.5 shrink-0" />
               )}
-              <span className="hidden xs:inline">保存</span>
+              <span className="hidden xs:inline">{isGitHubPage ? 'コミット' : '保存'}</span>
             </button>
 
             {/* 公開ボタン */}

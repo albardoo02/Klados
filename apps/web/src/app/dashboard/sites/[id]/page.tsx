@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { pagesApi, sitesApi, categoriesApi, downloadSiteZip, CategorySummary, PageAuthorSummary } from '@/lib/api';
+import { githubApi, pagesApi, sitesApi, categoriesApi, downloadSiteZip, CategorySummary, PageAuthorSummary } from '@/lib/api';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -51,6 +51,7 @@ interface Page {
   created_by?: PageAuthorSummary;
   updated_by?: PageAuthorSummary;
   source?: string;
+  source_editable?: boolean;
 }
 
 export default function SiteDetailPage() {
@@ -138,6 +139,10 @@ export default function SiteDetailPage() {
       alert(err?.response?.data?.error || err?.message || 'フォルダの移動に失敗しました');
     },
   });
+
+  const alertMutationError = (err: any) => {
+    alert(err?.response?.data?.error || err?.message || '処理に失敗しました');
+  };
 
   const handleMoveFolder = (path: string) => {
     const next = prompt('移動先のフォルダパスを入力してください（空欄でルートへ移動）', path);
@@ -227,6 +232,7 @@ export default function SiteDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['trash-pages', id] });
       showToast('ページをゴミ箱に移動しました');
     },
+    onError: alertMutationError,
   });
 
   // ゴミ箱からページを復元
@@ -237,6 +243,7 @@ export default function SiteDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['trash-pages', id] });
       showToast('ページを復元しました');
     },
+    onError: alertMutationError,
   });
 
   // ZIPエクスポート処理
@@ -254,6 +261,12 @@ export default function SiteDetailPage() {
   };
 
   const activePages = (pages || []).filter((p) => p.status !== 'trashed');
+  const { data: githubStatus } = useQuery({
+    queryKey: ['github-status', id],
+    queryFn: () => githubApi.status(id).then((r) => r.data.data),
+    retry: false,
+  });
+  const siteAllowsCommit = Boolean(githubStatus?.connection?.allow_write);
   // トラッシュリスト: APIレスポンスまたはローカルでtrashedのページ
   const trashedItems = [
     ...trashPages,
@@ -529,7 +542,10 @@ export default function SiteDetailPage() {
                 if (item.kind === 'folder') {
                   const isCollapsed = collapsedFolders.has(item.path);
                   const hasManagedPages = activePages.some(
-                    (p) => p.source === 'github' && (p.slug === item.path || p.slug.startsWith(`${item.path}/`))
+                    (p) =>
+                      p.source === 'github' &&
+                      !p.source_editable &&
+                      (p.slug === item.path || p.slug.startsWith(`${item.path}/`))
                   );
                   return (
                     <div
@@ -569,6 +585,7 @@ export default function SiteDetailPage() {
                 const page = item.page;
                 const pageCats = getPageCategoryNames(page);
                 const isManaged = page.source === 'github';
+                const isReadOnly = isManaged && !page.source_editable;
                 return (
                   <div
                     key={page.id}
@@ -629,7 +646,7 @@ export default function SiteDetailPage() {
 
                     <div className="flex items-center gap-2 shrink-0">
                       {/* ページ設定変更ボタン (タイトル・スラッグ・カテゴリ) */}
-                      {!isManaged && (
+                      {!isReadOnly && (
                         <button
                           type="button"
                           onClick={() => openPageSettingsModal(page)}
@@ -665,11 +682,11 @@ export default function SiteDetailPage() {
                       </span>
 
                       {/* ゴミ箱へ移動ボタン */}
-                      {!isManaged && (
+                      {!isReadOnly && (
                         <button
                           type="button"
                           onClick={() => {
-                            if (confirm(`ページ「${page.title}」をゴミ箱に移動しますか？`)) {
+                            if (confirm(`ページ「${page.title}」をゴミ箱に移動しますか？${isManaged ? '\nGitHub のファイルも削除するコミットが作られます。' : ''}`)) {
                               deleteMutation.mutate(page.id);
                             }
                           }}
@@ -743,7 +760,7 @@ export default function SiteDetailPage() {
 
                   <div className="flex items-center gap-2">
                     {/* 復元ボタン */}
-                    {page.source === 'github' ? (
+                    {page.source === 'github' && !siteAllowsCommit ? (
                       <span className="text-[11px] text-slate-400">GitHub にファイルを戻すと復元されます</span>
                     ) : (
                     <button

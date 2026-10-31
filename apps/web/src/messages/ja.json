@@ -229,6 +229,8 @@
     "visibility_help": "リポジトリの公開設定を変更すると自動で追従します。個別のファイルは frontmatter に draft: true と書くと公開されません。",
     "private_public_option": "Private リポジトリでもページを一般公開する（ソースのみ非公開にする場合）",
     "confirm_public": "Private リポジトリの内容を誰でも閲覧できるようにします。よろしいですか？",
+    "allow_write": "Klados での編集を GitHub へコミットする",
+    "allow_write_help": "編集者が保存すると App の権限でコミットされます。その人の GitHub の権限は確認されないので、サイトの編集権限を渡す相手に注意してください。オフにすると GitHub でのみ編集できます。",
     "branch": "ブランチ",
     "content_root": "同期するフォルダ",
     "content_root_placeholder": "空欄でリポジトリ全体（例: docs）",
@@ -249,7 +251,7 @@
     "connect_and_sync": "連携して同期を開始",
     "back_to_settings": "サイト設定に戻る",
     "back_to_site": "ページ一覧に戻る",
-    "managed_notice": "このページは GitHub リポジトリで管理されています。内容の変更は GitHub 上で行うと自動で反映されます。",
+    "managed_notice": "このページは GitHub リポジトリで管理されています。この連携では Klados からのコミットが無効なので、GitHub 上で編集してください。",
     "edit_on_github": "GitHub で編集",
     "members_only": "メンバー限定"
   }

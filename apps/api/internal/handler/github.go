@@ -293,6 +293,7 @@ func (h *GitHubHandler) Connect(c *gin.Context) {
 		Branch:            branch,
 		ContentRoot:       root,
 		PrivateVisibility: visibility,
+		AllowWrite:        true,
 		Status:            model.GitHubStatusIdle,
 	}
 	if err := h.DB.Create(conn).Error; err != nil {
@@ -307,6 +308,7 @@ type githubUpdateRequest struct {
 	Branch            *string `json:"branch"`
 	ContentRoot       *string `json:"content_root"`
 	PrivateVisibility *string `json:"private_visibility"`
+	AllowWrite        *bool   `json:"allow_write"`
 }
 
 // UpdateConnection は連携設定を変更して再同期する (PATCH /v1/sites/:id/github)
@@ -353,6 +355,9 @@ func (h *GitHubHandler) UpdateConnection(c *gin.Context) {
 		}
 		visibilityChanged = *req.PrivateVisibility != conn.PrivateVisibility
 		updates["private_visibility"] = *req.PrivateVisibility
+	}
+	if req.AllowWrite != nil {
+		updates["allow_write"] = *req.AllowWrite
 	}
 	if err := h.DB.Model(&conn).Updates(updates).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -615,6 +620,7 @@ func (h *GitHubHandler) DecoratePage(page *model.Page, site *model.Site, viewerH
 	if conn.RepoPrivate && !viewerHasAccess {
 		return
 	}
+	page.SourceEditable = conn.AllowWrite && h.App.Enabled()
 	repoPath := page.SourcePath
 	if conn.ContentRoot != "" {
 		repoPath = conn.ContentRoot + "/" + repoPath
@@ -624,6 +630,16 @@ func (h *GitHubHandler) DecoratePage(page *model.Page, site *model.Site, viewerH
 		segments[i] = url.PathEscape(s)
 	}
 	page.SourceURL = fmt.Sprintf("%s/%s/blob/%s/%s", h.App.WebBaseURL(), conn.RepoFullName, url.PathEscape(conn.Branch), strings.Join(segments, "/"))
+}
+
+// MarkEditable は一覧のページに、GitHub へコミットできるかどうかを付与する
+func (h *GitHubHandler) MarkEditable(siteID uuid.UUID, pages []model.Page) {
+	if _, ok := h.canWrite(siteID); !ok {
+		return
+	}
+	for i := range pages {
+		pages[i].SourceEditable = pages[i].Source == model.PageSourceGitHub
+	}
 }
 
 // ServeAsset はリポジトリから取り込んだ画像を配信する (GET /v1/public/sites/:slug/assets/*path)

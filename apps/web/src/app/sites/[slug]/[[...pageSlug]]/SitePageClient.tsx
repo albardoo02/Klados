@@ -89,6 +89,7 @@ interface PublicPage {
   source?: string;
   source_path?: string;
   source_url?: string;
+  source_editable?: boolean;
   asset_token?: string;
 }
 

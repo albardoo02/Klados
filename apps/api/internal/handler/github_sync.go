@@ -504,7 +504,7 @@ func (h *GitHubHandler) applyPlan(ctx context.Context, conn *model.GitHubConnect
 		if isNew {
 			page = &model.Page{SiteID: conn.SiteID, CreatedByID: &conn.CreatedByID}
 		}
-		if err := h.savePage(conn, page, planned, meta, body, position, head, isNew); err != nil {
+		if err := h.savePage(conn, page, planned, meta, body, position, head, isNew, conn.CreatedByID); err != nil {
 			return stats, nil, err
 		}
 		switch {
@@ -580,14 +580,32 @@ func positionFromFrontmatter(p *model.Page) bool {
 	return ok
 }
 
-func (h *GitHubHandler) savePage(conn *model.GitHubConnection, page *model.Page, planned plannedPage, meta mdcompat.Meta, body string, position int, head string, isNew bool) error {
+// syncedTitle は frontmatter、最初の見出し、ファイル名の順にページのタイトルを決める
+func syncedTitle(meta mdcompat.Meta, body, relPath string) string {
+	if meta.Title != "" {
+		return meta.Title
+	}
+	if heading := mdcompat.FirstHeading(body); heading != "" {
+		return heading
+	}
+	title := strings.TrimSuffix(path.Base(relPath), path.Ext(relPath))
+	if strings.EqualFold(title, "readme") || strings.EqualFold(title, "index") {
+		if dir := path.Base(path.Dir(relPath)); dir != "." {
+			return dir
+		}
+	}
+	return title
+}
+
+// savePage はファイルの内容をページへ反映する。editor は履歴と更新者に記録するユーザー。
+func (h *GitHubHandler) savePage(conn *model.GitHubConnection, page *model.Page, planned plannedPage, meta mdcompat.Meta, body string, position int, head string, isNew bool, editor uuid.UUID) error {
 	return h.DB.Transaction(func(tx *gorm.DB) error {
 		if !isNew && page.Content != body {
 			var maxVer struct{ Max int }
 			tx.Model(&model.PageVersion{}).Select("COALESCE(MAX(version), 0) as max").Where("page_id = ?", page.ID).Scan(&maxVer)
 			if err := tx.Create(&model.PageVersion{
 				PageID:  page.ID,
-				UserID:  conn.CreatedByID,
+				UserID:  editor,
 				Content: page.Content,
 				Version: maxVer.Max + 1,
 			}).Error; err != nil {
@@ -595,21 +613,8 @@ func (h *GitHubHandler) savePage(conn *model.GitHubConnection, page *model.Page,
 			}
 		}
 
-		title := meta.Title
-		if title == "" {
-			title = mdcompat.FirstHeading(body)
-		}
-		if title == "" {
-			title = strings.TrimSuffix(path.Base(planned.RelPath), path.Ext(planned.RelPath))
-			if strings.EqualFold(title, "readme") || strings.EqualFold(title, "index") {
-				if dir := path.Base(path.Dir(planned.RelPath)); dir != "." {
-					title = dir
-				}
-			}
-		}
-
 		page.Slug = planned.Slug
-		page.Title = title
+		page.Title = syncedTitle(meta, body, planned.RelPath)
 		page.Content = body
 		page.Source = model.PageSourceGitHub
 		page.SourcePath = planned.RelPath
@@ -618,7 +623,7 @@ func (h *GitHubHandler) savePage(conn *model.GitHubConnection, page *model.Page,
 		page.SourceDraft = meta.Draft
 		page.Status = syncedPageStatus(conn, meta.Draft)
 		page.DeletedAt = nil
-		page.UpdatedByID = &conn.CreatedByID
+		page.UpdatedByID = &editor
 		if page.Status == model.PageStatusPublished && page.PublishedAt == nil {
 			now := time.Now()
 			page.PublishedAt = &now

@@ -382,6 +382,7 @@ export interface GitHubConnection {
   branch: string;
   content_root: string;
   private_visibility: 'members' | 'public';
+  allow_write: boolean;
   status: 'idle' | 'syncing' | 'error' | 'disconnected';
   last_synced_sha: string;
   last_synced_at: string | null;
@@ -431,7 +432,7 @@ export const githubApi = {
     siteId: string,
     data: { grant: string; repo_id: number; branch?: string; content_root?: string; private_visibility?: string }
   ) => api.post(`/sites/${siteId}/github`, data),
-  update: (siteId: string, data: { branch?: string; content_root?: string; private_visibility?: string }) =>
+  update: (siteId: string, data: { branch?: string; content_root?: string; private_visibility?: string; allow_write?: boolean }) =>
     api.patch(`/sites/${siteId}/github`, data),
   disconnect: (siteId: string) => api.delete(`/sites/${siteId}/github`),
   sync: (siteId: string) => api.post(`/sites/${siteId}/github/sync`),
@@ -518,8 +519,11 @@ export interface PageItem {
   /** 'github' のページはリポジトリを正とし、Klados 上では編集できない */
   source?: string;
   source_path?: string;
+  source_sha?: string;
   source_commit?: string;
   source_url?: string;
+  /** Klados での編集を GitHub へコミットできる */
+  source_editable?: boolean;
   asset_token?: string;
 }
 
@@ -529,8 +533,19 @@ export const pagesApi = {
   create: (siteId: string, data: { slug: string; title: string; content?: string; parent_id?: string; categories?: string[] }) =>
     api.post(`/sites/${siteId}/pages`, data),
   get: (id: string) => api.get(`/pages/${id}`),
-  update: (id: string, data: Partial<{ title: string; content: string; status: string; slug?: string; categories?: string[] }>) =>
-    api.patch(`/pages/${id}`, data),
+  update: (
+    id: string,
+    data: Partial<{
+      title: string;
+      content: string;
+      status: string;
+      slug?: string;
+      categories?: string[];
+      /** GitHub 管理ページ: 編集を始めた時点の blob SHA（衝突検出に使う） */
+      base_sha?: string;
+      commit_message?: string;
+    }>
+  ) => api.patch(`/pages/${id}`, data),
   delete: (id: string) => api.delete(`/pages/${id}`),
   restore: (id: string) => api.post(`/pages/${id}/restore`),
   versions: (id: string) => api.get(`/pages/${id}/versions`),

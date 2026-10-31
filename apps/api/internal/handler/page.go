@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"html"
 	"net/http"
 	"net/url"
@@ -35,6 +36,9 @@ type updatePageRequest struct {
 	Content    *string          `json:"content"`
 	Status     model.PageStatus `json:"status"`
 	Categories *[]string        `json:"categories"`
+	// GitHub 管理ページ用: 編集を始めた時点の blob SHA とコミットメッセージ
+	BaseSHA       string `json:"base_sha"`
+	CommitMessage string `json:"commit_message"`
 }
 
 func toPageAuthorSummary(u *model.User) *model.PageAuthorSummary {
@@ -179,6 +183,9 @@ func (h *PageHandler) List(c *gin.Context) {
 		PopulatePageCategories(&pages[i])
 	}
 	PopulatePageAuthors(h.DB, pages)
+	if siteUUID, err := uuid.Parse(siteID); err == nil {
+		h.GitHub.MarkEditable(siteUUID, pages)
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": pages})
 }
 
@@ -233,6 +240,17 @@ func (h *PageHandler) Create(c *gin.Context) {
 		page.SetFrontmatterCategories(req.Categories)
 	}
 
+	// リポジトリと連携中のサイトでは、新しいページもファイルとしてコミットする
+	if conn, writable := h.GitHub.canWrite(sUID); writable {
+		if err := h.GitHub.CommitNewPage(c.Request.Context(), conn, page, req.Categories, uUID); err != nil {
+			respondCommitError(c, err)
+			return
+		}
+		h.GitHub.DecoratePage(page, site, true)
+		c.JSON(http.StatusCreated, gin.H{"success": true, "data": page})
+		return
+	}
+
 	if err := h.DB.Create(page).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -277,10 +295,6 @@ func (h *PageHandler) Update(c *gin.Context) {
 		return
 	}
 	page := *pagePtr
-	if isGitHubManaged(&page) {
-		c.JSON(http.StatusConflict, gin.H{"error": githubManagedError})
-		return
-	}
 
 	var req updatePageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -293,6 +307,11 @@ func (h *PageHandler) Update(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "ページの公開ステータスを変更する権限がありません"})
 			return
 		}
+	}
+
+	if isGitHubManaged(&page) {
+		h.updateManagedPage(c, &page, &req, userID)
+		return
 	}
 
 	// コンテンツに変更がある場合のみ新しいバージョンとして履歴を保存
@@ -366,7 +385,11 @@ func (h *PageHandler) Delete(c *gin.Context) {
 		return
 	}
 	if isGitHubManaged(page) {
-		c.JSON(http.StatusConflict, gin.H{"error": githubManagedError})
+		if err := h.GitHub.CommitPageDelete(c.Request.Context(), page, currentUserID(c)); err != nil {
+			respondCommitError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true})
 		return
 	}
 	if page.Site.ID == uuid.Nil {
@@ -589,7 +612,11 @@ func (h *PageHandler) Restore(c *gin.Context) {
 	}
 	page := *pagePtr
 	if isGitHubManaged(&page) {
-		c.JSON(http.StatusConflict, gin.H{"error": githubManagedError})
+		if err := h.GitHub.CommitPageRestore(c.Request.Context(), &page, currentUserID(c)); err != nil {
+			respondCommitError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": page})
 		return
 	}
 
@@ -628,14 +655,24 @@ func (h *PageHandler) Revert(c *gin.Context) {
 		return
 	}
 	page := *pagePtr
-	if isGitHubManaged(&page) {
-		c.JSON(http.StatusConflict, gin.H{"error": githubManagedError})
-		return
-	}
 
 	var targetVersion model.PageVersion
 	if err := h.DB.Where("page_id = ? AND version = ?", page.ID, ver).First(&targetVersion).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "version not found"})
+		return
+	}
+
+	if isGitHubManaged(&page) {
+		edit := managedEdit{
+			Content: &targetVersion.Content,
+			Message: fmt.Sprintf("Revert %s to version %d via Klados", page.SourcePath, ver),
+		}
+		if _, err := h.GitHub.CommitPageEdit(c.Request.Context(), &page, edit, userID); err != nil {
+			respondCommitError(c, err)
+			return
+		}
+		h.GitHub.DecoratePage(&page, nil, true)
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": page})
 		return
 	}
 
@@ -819,6 +856,40 @@ func (h *PageHandler) Search(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": results})
 }
 
+// updateManagedPage は GitHub 管理ページの変更をコミットする
+func (h *PageHandler) updateManagedPage(c *gin.Context, page *model.Page, req *updatePageRequest, userID uuid.UUID) {
+	edit := managedEdit{Content: req.Content, Categories: req.Categories, BaseSHA: req.BaseSHA, Message: req.CommitMessage}
+	if req.Title != nil {
+		if title := strings.TrimSpace(*req.Title); title != "" {
+			edit.Title = &title
+		}
+	}
+	if req.Slug != nil && strings.Trim(strings.TrimSpace(*req.Slug), "/") != "" {
+		slug, err := NormalizePageSlug(*req.Slug)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		edit.Slug = &slug
+	}
+	if req.Status == model.PageStatusDraft || req.Status == model.PageStatusPublished {
+		draft := req.Status == model.PageStatusDraft
+		edit.Draft = &draft
+	}
+	merged, err := h.GitHub.CommitPageEdit(c.Request.Context(), page, edit, userID)
+	if err != nil {
+		respondCommitError(c, err)
+		return
+	}
+	PopulatePageCategories(page)
+	tmp := []model.Page{*page}
+	PopulatePageAuthors(h.DB, tmp)
+	page.CreatedBy = tmp[0].CreatedBy
+	page.UpdatedBy = tmp[0].UpdatedBy
+	h.GitHub.DecoratePage(page, nil, true)
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": page, "merged": merged})
+}
+
 type moveFolderRequest struct {
 	From string `json:"from" binding:"required"`
 	To   string `json:"to"`
@@ -857,14 +928,14 @@ func (h *PageHandler) MoveFolder(c *gin.Context) {
 		return
 	}
 	newSlugs := make(map[uuid.UUID]string)
+	managed := make([]*model.Page, 0)
 	for i := range all {
 		p := &all[i]
 		if p.Slug != from && !strings.HasPrefix(p.Slug, from+"/") {
 			continue
 		}
 		if isGitHubManaged(p) {
-			c.JSON(http.StatusConflict, gin.H{"error": githubManagedError})
-			return
+			managed = append(managed, p)
 		}
 		rest := strings.TrimPrefix(strings.TrimPrefix(p.Slug, from), "/")
 		switch {
@@ -895,9 +966,25 @@ func (h *PageHandler) MoveFolder(c *gin.Context) {
 		}
 	}
 
+	// GitHub 管理のページが含まれる場合は先にコミットする。失敗すれば DB は変更しない
+	var moved *folderMoveResult
+	if len(managed) > 0 {
+		if moved, err = h.GitHub.CommitFolderMove(c.Request.Context(), site.ID, from, to, managed, newSlugs, currentUserID(c)); err != nil {
+			respondCommitError(c, err)
+			return
+		}
+	}
+
 	err = h.DB.Transaction(func(tx *gorm.DB) error {
 		for id, next := range newSlugs {
-			if err := tx.Model(&model.Page{}).Where("id = ?", id).Update("slug", next).Error; err != nil {
+			updates := map[string]interface{}{"slug": next}
+			if moved != nil {
+				if rel, ok := moved.Paths[id]; ok {
+					updates["source_path"] = rel
+					updates["source_commit"] = moved.Commit
+				}
+			}
+			if err := tx.Model(&model.Page{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 				return err
 			}
 		}

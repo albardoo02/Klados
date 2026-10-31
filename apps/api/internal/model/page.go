@@ -52,10 +52,12 @@ type Page struct {
 	// GitHub 同期: Source が "github" のページはリポジトリを正とし、Klados 上では編集できない
 	Source       string `gorm:"type:varchar(32);default:'';index" json:"source,omitempty"`
 	SourcePath   string `gorm:"type:text" json:"source_path,omitempty"`
-	SourceSHA    string `json:"-"`
+	SourceSHA    string `json:"source_sha,omitempty"`
 	SourceCommit string `json:"source_commit,omitempty"`
 	SourceDraft  bool   `gorm:"default:false" json:"-"`
 	SourceURL    string `gorm:"-" json:"source_url,omitempty"`
+	// SourceEditable は Klados での編集を GitHub へコミットできることを示す
+	SourceEditable bool `gorm:"-" json:"source_editable,omitempty"`
 	AssetToken   string `gorm:"-" json:"asset_token,omitempty"`
 }
 

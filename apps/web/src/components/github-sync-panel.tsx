@@ -59,7 +59,7 @@ export function GitHubSyncPanel({ siteId }: { siteId: string }) {
     onError,
   });
   const updateMutation = useMutation({
-    mutationFn: (data: { branch?: string; content_root?: string; private_visibility?: string }) =>
+    mutationFn: (data: { branch?: string; content_root?: string; private_visibility?: string; allow_write?: boolean }) =>
       githubApi.update(siteId, data),
     onSuccess: refresh,
     onError,
@@ -196,6 +196,22 @@ export function GitHubSyncPanel({ siteId }: { siteId: string }) {
               </label>
             )}
           </div>
+
+          {canManage && (
+            <label className="flex items-start gap-2 p-3 rounded-xl border border-border bg-muted/20 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={conn.allow_write}
+                disabled={updateMutation.isPending}
+                onChange={(e) => updateMutation.mutate({ allow_write: e.target.checked })}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-semibold block">{t('allow_write')}</span>
+                <span className="text-muted-foreground">{t('allow_write_help')}</span>
+              </span>
+            </label>
+          )}
 
           {canManage && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
