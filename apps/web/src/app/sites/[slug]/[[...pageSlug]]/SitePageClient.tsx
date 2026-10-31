@@ -12,7 +12,7 @@ import {
 } from '@/lib/api';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { Fragment, useState, useEffect, useMemo, useRef } from 'react';
 import { MarkdownRenderer } from '@/components/markdown-renderer';
 import { CommandPalette } from '@/components/command-palette';
 import { CommentsDrawer } from '@/components/comments-drawer';
@@ -52,6 +52,7 @@ import {
   XCircle,
   Loader2,
   Edit3,
+  Lock,
 } from 'lucide-react';
 import { UserAvatar } from '@/components/user-avatar';
 import { PageActionTabs } from '@/components/wiki/page-action-tabs';
@@ -66,6 +67,7 @@ import { WikiSidebarTree } from '@/components/wiki/wiki-sidebar-tree';
 import { SidebarSection, generateDefaultSidebar } from '@/types/sidebar';
 import { useAuthStore, syncAuthFromCookies } from '@/store/auth';
 import { getSitePrefix, getSitePageHref, isCustomDomainHost } from '@/lib/site-url';
+import { splitSlug } from '@/lib/folder-tree';
 import { getMainPortalUrl, isMainDomain } from '@/lib/domains';
 import { resolveMediaUrl } from '@/lib/media';
 
@@ -84,6 +86,10 @@ interface PublicPage {
   updated_by_id?: string;
   created_by?: PageAuthorSummary;
   updated_by?: PageAuthorSummary;
+  source?: string;
+  source_path?: string;
+  source_url?: string;
+  asset_token?: string;
 }
 
 interface PublicSite {
@@ -721,6 +727,12 @@ export default function SitePageClient() {
       return cleanPageSlug(p.slug).toLowerCase() === lower;
     });
     if (match) return match.slug;
+    // Skills/README や Skills/index はフォルダのトップページ (Skills) を指す
+    const folderLower = lower.replace(/\/(?:readme|index)$/, '');
+    if (folderLower !== lower) {
+      const folderPage = pages.find((p) => cleanPageSlug(p.slug).toLowerCase() === folderLower);
+      if (folderPage) return folderPage.slug;
+    }
     return raw;
   }, [currentSlug, pages]);
 
@@ -1618,9 +1630,39 @@ export default function SitePageClient() {
                   {site.title}
                 </Link>
                 <ChevronRight className="size-3" />
+                {/* フォルダ階層 (Skills/hoge -> Skills > hoge) */}
+                {splitSlug(activePage.slug).slice(0, -1).map((segment, idx, folders) => {
+                  const folderPath = folders.slice(0, idx + 1).join('/');
+                  const landing = pages.find((p) => p.slug === folderPath);
+                  return (
+                    <Fragment key={folderPath}>
+                      {landing ? (
+                        <Link
+                          href={getSitePageHref(siteSlug, folderPath)}
+                          className="hover:underline transition-colors"
+                          style={{ color: brandPrimaryColor }}
+                        >
+                          {landing.title}
+                        </Link>
+                      ) : (
+                        <span>{segment}</span>
+                      )}
+                      <ChevronRight className="size-3" />
+                    </Fragment>
+                  );
+                })}
                 <span className="text-slate-600 dark:text-slate-300 truncate font-medium">
                   {activePage.title}
                 </span>
+                {activePage.status === 'private' && (
+                  <span
+                    className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 shrink-0"
+                    title="サイトのメンバーだけが閲覧できるページです"
+                  >
+                    <Lock className="size-2.5" />
+                    メンバー限定
+                  </span>
+                )}
               </div>
 
               {/* 記事ヘッダー */}
@@ -1690,6 +1732,9 @@ export default function SitePageClient() {
                 <MarkdownRenderer
                   content={cleanArticleContent(activePage.content, activePage.title)}
                   siteSlug={siteSlug}
+                  docPath={activePage.source_path || `${activePage.slug}.md`}
+                  repoAssets={Boolean(activePage.source_path)}
+                  assetToken={activePage.asset_token}
                 />
               </div>
 

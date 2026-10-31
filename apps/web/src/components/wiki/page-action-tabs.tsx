@@ -24,6 +24,7 @@ import {
   Trash2,
   BookmarkCheck,
   Plus,
+  ExternalLink,
 } from 'lucide-react';
 import { PageHistoryModal } from './page-history-modal';
 import { PageSourceModal } from './page-source-modal';
@@ -52,6 +53,8 @@ interface PageActionTabsProps {
     updated_at?: string;
     created_by?: PageAuthorSummary;
     updated_by?: PageAuthorSummary;
+    source?: string;
+    source_url?: string;
   };
   site: {
     id: string;
@@ -106,6 +109,8 @@ export function PageActionTabs({
   const editHref = isCrossHost
     ? `${getMainPortalUrl()}/dashboard/pages/${page.id}/edit`
     : `/dashboard/pages/${page.id}/edit`;
+  // GitHub を正とするページの編集先は GitHub。Klados 上の移動・削除も提供しない
+  const isGitHubManaged = page.source === 'github';
 
   // トースト表示タイマー
   const showToast = (msg: string) => {
@@ -230,7 +235,18 @@ export function PageActionTabs({
             </span>
 
             {/* 編集タブ (関係者・編集権限がある場合のみ表示) */}
-            {canEdit ? (
+            {isGitHubManaged && page.source_url ? (
+              <a
+                href={page.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60 rounded-t-xl transition-colors cursor-pointer shrink-0"
+                title="このページは GitHub リポジトリで管理されています"
+              >
+                <ExternalLink className="size-3.5 shrink-0" />
+                <span>GitHub で編集</span>
+              </a>
+            ) : canEdit ? (
               isCrossHost ? (
                 <a
                   href={editHref}
@@ -455,7 +471,7 @@ export function PageActionTabs({
                 </div>
 
                 {/* グループ 3: 管理者・編集者アクション */}
-                {canEdit && (
+                {canEdit && !isGitHubManaged && (
                   <div className="py-1">
                     <button
                       type="button"

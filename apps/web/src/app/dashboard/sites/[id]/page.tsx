@@ -26,12 +26,17 @@ import {
   FolderTree,
   Edit2,
   X,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  GitBranch,
 } from 'lucide-react';
 import { SidebarEditorModal } from '@/components/wiki/sidebar-editor-modal';
 import { ImportMarkdownModal } from '@/components/import-markdown-modal';
 import { useTranslations } from 'next-intl';
 import { getSitePublicUrl } from '@/lib/site-url';
 import { getPageCategoryNames } from '@/components/markdown-renderer';
+import { flattenPageTree, listFolders } from '@/lib/folder-tree';
 
 interface Page {
   id: string;
@@ -45,6 +50,7 @@ interface Page {
   deleted_at?: string | null;
   created_by?: PageAuthorSummary;
   updated_by?: PageAuthorSummary;
+  source?: string;
 }
 
 export default function SiteDetailPage() {
@@ -107,6 +113,38 @@ export default function SiteDetailPage() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ slug: '', title: '', category: '' });
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+
+  const toggleFolder = (path: string) => {
+    setCollapsedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) {
+        next.delete(path);
+      } else {
+        next.add(path);
+      }
+      return next;
+    });
+  };
+
+  // フォルダ移動 (配下のページのスラッグをまとめて書き換える)
+  const moveFolderMutation = useMutation({
+    mutationFn: ({ from, to }: { from: string; to: string }) => sitesApi.moveFolder(id, from, to),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pages', id] });
+      showToast('フォルダを移動しました');
+    },
+    onError: (err: any) => {
+      alert(err?.response?.data?.error || err?.message || 'フォルダの移動に失敗しました');
+    },
+  });
+
+  const handleMoveFolder = (path: string) => {
+    const next = prompt('移動先のフォルダパスを入力してください（空欄でルートへ移動）', path);
+    if (next === null) return;
+    const to = next.trim().replace(/^\/+|\/+$/g, '');
+    if (to !== path) moveFolderMutation.mutate({ from: path, to });
+  };
 
   // ページ新規作成 (カテゴリはFrontmatter/オプションとして安全に保存)
   const createMutation = useMutation({
@@ -438,17 +476,26 @@ export default function SiteDetailPage() {
                     /
                   </span>
                   <input
-                    placeholder="スラッグ (例: guide, about, index)"
+                    placeholder="スラッグ (例: guide, Skills/hoge)"
                     value={form.slug}
+                    list="dashboard-folder-options"
                     onChange={(e) =>
                       setForm({
                         ...form,
-                        slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+                        slug: e.target.value.replace(/[\\?#%\s]/g, '-'),
                       })
                     }
                     className="w-full border rounded-r-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                   />
+                  <datalist id="dashboard-folder-options">
+                    {listFolders(activePages).map((folder) => (
+                      <option key={folder} value={`${folder}/`} />
+                    ))}
+                  </datalist>
                 </div>
+                <p className="text-[11px] text-slate-400">
+                  「/」で区切るとフォルダになります（例: Skills/hoge → Skills フォルダ内の hoge）
+                </p>
                 <input
                   placeholder="カテゴリ (任意・カンマ区切り、例: ドキュメント, ガイド)"
                   value={form.category}
@@ -478,11 +525,54 @@ export default function SiteDetailPage() {
             <div className="py-20 text-center text-slate-400 text-sm">読み込み中...</div>
           ) : (
             <div className="space-y-2.5">
-              {activePages.map((page) => {
+              {flattenPageTree(activePages, collapsedFolders).map((item) => {
+                if (item.kind === 'folder') {
+                  const isCollapsed = collapsedFolders.has(item.path);
+                  const hasManagedPages = activePages.some(
+                    (p) => p.source === 'github' && (p.slug === item.path || p.slug.startsWith(`${item.path}/`))
+                  );
+                  return (
+                    <div
+                      key={`folder-${item.path}`}
+                      style={{ marginLeft: item.depth * 20 }}
+                      className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleFolder(item.path)}
+                        aria-expanded={!isCollapsed}
+                        className="flex flex-1 min-w-0 items-center gap-2 text-left cursor-pointer"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="size-3.5 text-slate-400 shrink-0" />
+                        ) : (
+                          <ChevronDown className="size-3.5 text-slate-400 shrink-0" />
+                        )}
+                        <Folder className="size-4 text-amber-500 shrink-0" />
+                        <span className="font-semibold text-sm text-slate-700 truncate">{item.name}</span>
+                        <span className="text-[11px] text-slate-400 shrink-0">{item.pageCount} ページ</span>
+                      </button>
+                      {!hasManagedPages && (
+                        <button
+                          type="button"
+                          onClick={() => handleMoveFolder(item.path)}
+                          disabled={moveFolderMutation.isPending}
+                          className="text-[11px] font-medium text-slate-500 hover:text-blue-600 cursor-pointer shrink-0"
+                          title="フォルダ名の変更・移動"
+                        >
+                          名前変更・移動
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+                const page = item.page;
                 const pageCats = getPageCategoryNames(page);
+                const isManaged = page.source === 'github';
                 return (
                   <div
                     key={page.id}
+                    style={{ marginLeft: item.depth * 20 }}
                     className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-2xl border px-5 py-4 hover:shadow-sm transition-all group"
                   >
                     <Link
@@ -494,6 +584,12 @@ export default function SiteDetailPage() {
                           {page.title}
                         </span>
                         <span className="text-xs text-slate-400 font-mono">/{page.slug}</span>
+                        {isManaged && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                            <GitBranch className="size-2.5" />
+                            GitHub
+                          </span>
+                        )}
                         {pageCats.map((cat) => (
                           <span
                             key={cat}
@@ -533,17 +629,19 @@ export default function SiteDetailPage() {
 
                     <div className="flex items-center gap-2 shrink-0">
                       {/* ページ設定変更ボタン (タイトル・スラッグ・カテゴリ) */}
-                      <button
-                        type="button"
-                        onClick={() => openPageSettingsModal(page)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:text-blue-600 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-200 transition-colors cursor-pointer"
-                        title="タイトル・スラッグ・カテゴリ割り当てを変更"
-                      >
-                        <Edit2 className="size-3.5" />
-                        <span>設定変更</span>
-                      </button>
+                      {!isManaged && (
+                        <button
+                          type="button"
+                          onClick={() => openPageSettingsModal(page)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:text-blue-600 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-200 transition-colors cursor-pointer"
+                          title="タイトル・スラッグ・カテゴリ割り当てを変更"
+                        >
+                          <Edit2 className="size-3.5" />
+                          <span>設定変更</span>
+                        </button>
+                      )}
 
-                      {page.status === 'published' && site?.slug && (
+                      {(page.status === 'published' || page.status === 'private') && site?.slug && (
                         <Link
                           href={`/sites/${site.slug}/${page.slug === 'index' ? '' : page.slug}`}
                           target="_blank"
@@ -558,25 +656,29 @@ export default function SiteDetailPage() {
                         className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
                           page.status === 'published'
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : page.status === 'private'
+                            ? 'bg-violet-50 text-violet-700 border border-violet-200'
                             : 'bg-amber-50 text-amber-700 border border-amber-200'
                         }`}
                       >
-                        {page.status === 'published' ? '公開中' : '下書き'}
+                        {page.status === 'published' ? '公開中' : page.status === 'private' ? 'メンバー限定' : '下書き'}
                       </span>
 
                       {/* ゴミ箱へ移動ボタン */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (confirm(`ページ「${page.title}」をゴミ箱に移動しますか？`)) {
-                            deleteMutation.mutate(page.id);
-                          }
-                        }}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                        title="ゴミ箱へ移動"
-                      >
-                        <Trash2 className="size-4" />
-                      </button>
+                      {!isManaged && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirm(`ページ「${page.title}」をゴミ箱に移動しますか？`)) {
+                              deleteMutation.mutate(page.id);
+                            }
+                          }}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          title="ゴミ箱へ移動"
+                        >
+                          <Trash2 className="size-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -641,6 +743,9 @@ export default function SiteDetailPage() {
 
                   <div className="flex items-center gap-2">
                     {/* 復元ボタン */}
+                    {page.source === 'github' ? (
+                      <span className="text-[11px] text-slate-400">GitHub にファイルを戻すと復元されます</span>
+                    ) : (
                     <button
                       type="button"
                       onClick={() => restoreMutation.mutate(page.id)}
@@ -651,6 +756,7 @@ export default function SiteDetailPage() {
                       <RotateCcw className="size-3.5" />
                       <span>復元 (Restore)</span>
                     </button>
+                    )}
                   </div>
                 </div>
               ))}

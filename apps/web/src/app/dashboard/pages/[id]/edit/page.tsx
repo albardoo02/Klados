@@ -1,6 +1,7 @@
 'use client';
 
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import { GitHubManagedNotice } from '@/components/wiki/github-managed-notice';
 import {commentsApi, mediaApi, pagesApi, PageVersion, sitesApi, categoriesApi, CategorySummary} from '@/lib/api';
 import {useParams, useRouter} from 'next/navigation';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -2563,6 +2564,11 @@ export default function PageEditPage() {
       : `${getSitePublicUrl(site)}/${page.slug}`
     : null;
 
+  // GitHub を正とするページは編集しても次回の同期で失われるため、読み取り専用で表示する
+  if (page?.source === 'github') {
+    return <GitHubManagedNotice page={page} siteSlug={site?.slug} />;
+  }
+
   return (
     <div className="h-screen flex flex-col bg-background text-foreground">
       {/* 復元成功メッセージトースト */}
@@ -4278,7 +4284,15 @@ export default function PageEditPage() {
             <div className={tab === 'split' ? 'w-full max-w-none' : 'max-w-[1600px] mx-auto'}>
               {preview || pageCategories.length > 0 ? (
                 <>
-                  {preview && <MarkdownRenderer content={preview} siteSlug={site?.slug} />}
+                  {preview && (
+                    <MarkdownRenderer
+                      content={preview}
+                      siteSlug={site?.slug}
+                      docPath={page?.source_path || (page?.slug ? `${page.slug}.md` : undefined)}
+                      repoAssets={Boolean(page?.source_path)}
+                      assetToken={page?.asset_token}
+                    />
+                  )}
                   <CategoryBox
                     categories={getPageCategories({
                       title: page?.title,

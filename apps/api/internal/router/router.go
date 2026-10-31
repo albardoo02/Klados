@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/klados/api/internal/config"
+	"github.com/klados/api/internal/githubapp"
 	"github.com/klados/api/internal/handler"
 	"github.com/klados/api/internal/middleware"
 	"github.com/klados/api/internal/storage"
@@ -139,7 +141,24 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 	authH := &handler.AuthHandler{DB: db, JWTSecret: cfg.JWTSecret, Cfg: cfg}
 	siteH := &handler.SiteHandler{DB: db, JWTSecret: cfg.JWTSecret}
 	memberH := &handler.MemberHandler{DB: db}
-	pageH := &handler.PageHandler{DB: db}
+	githubApp, err := githubapp.New(githubapp.Config{
+		AppID:         cfg.GithubAppID,
+		AppSlug:       cfg.GithubAppSlug,
+		ClientID:      cfg.GithubAppClientID,
+		ClientSecret:  cfg.GithubAppClientSecret,
+		PrivateKeyPEM: cfg.GithubAppPrivateKey,
+		WebhookSecret: cfg.GithubAppWebhookSecret,
+		APIBaseURL:    cfg.GithubAPIBaseURL,
+		WebBaseURL:    cfg.GithubWebBaseURL,
+	})
+	if err != nil {
+		log.Printf("[GitHubSync] GitHub App disabled: %v", err)
+	}
+	githubH := &handler.GitHubHandler{DB: db, App: githubApp, Storage: storageDriver, JWTSecret: cfg.JWTSecret}
+	if minutes, err := strconv.Atoi(cfg.GithubSyncIntervalMin); err == nil && minutes > 0 {
+		githubH.StartReconciler(time.Duration(minutes) * time.Minute)
+	}
+	pageH := &handler.PageHandler{DB: db, GitHub: githubH}
 	commentH := &handler.CommentHandler{DB: db}
 	apiKeyH := &handler.APIKeyHandler{DB: db}
 	analyticsH := &handler.AnalyticsHandler{DB: db}
@@ -167,6 +186,7 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 
 	// パブリック閲覧 (Public)
 	public := api.Group("/public")
+	public.Use(middleware.OptionalAuth(cfg.JWTSecret, db))
 	{
 		public.GET("/sites/:slug", siteH.GetBySlug)
 		public.POST("/sites/:slug/verify-password", authLimiter, siteH.VerifyPassword)
@@ -186,10 +206,14 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			}
 			c.JSON(http.StatusNotFound, gin.H{"error": "route not found"})
 		})
+		public.GET("/assets/:slug/*path", githubH.ServeAsset)
 		public.GET("/media/:id", mediaH.ServeByID)
 		public.GET("/media/:id/content", mediaH.ServeByID)
 		public.GET("/media/file/*key", mediaH.ServeFile)
 	}
+
+	// GitHub App webhook (署名検証はハンドラー内で本文全体に対して行う)
+	api.POST("/webhooks/github", githubH.Webhook)
 
 	// Direct media access by ID
 	api.GET("/media/:id", mediaH.ServeByID)
@@ -197,9 +221,9 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 	api.GET("/media/file/*key", mediaH.ServeFile)
 
 	// Public comments list & creation (with optional auth) & page versions
-	api.GET("/pages/:id/comments", commentH.List)
+	api.GET("/pages/:id/comments", middleware.OptionalAuth(cfg.JWTSecret, db), commentH.List)
 	api.POST("/pages/:id/comments", middleware.OptionalAuth(cfg.JWTSecret, db), commentH.Create)
-	api.GET("/pages/:id/versions", pageH.GetVersions)
+	api.GET("/pages/:id/versions", middleware.OptionalAuth(cfg.JWTSecret, db), pageH.GetVersions)
 
 	// 認証 (Public with strict brute-force rate limit)
 	auth := api.Group("/auth")
@@ -267,6 +291,7 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 		// Pages
 		protected.GET("/sites/:id/pages", pageH.List)
 		protected.POST("/sites/:id/pages", pageH.Create)
+		protected.POST("/sites/:id/folders/move", pageH.MoveFolder)
 		protected.GET("/pages/:id", pageH.Get)
 		protected.PATCH("/pages/:id", pageH.Update)
 		protected.DELETE("/pages/:id", pageH.Delete)
@@ -279,6 +304,15 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 			c.Params = gin.Params{{Key: "id", Value: c.Param("commentId")}}
 			commentH.Delete(c)
 		})
+
+		// GitHub リポジトリ同期
+		protected.GET("/sites/:id/github", githubH.GetConnection)
+		protected.POST("/sites/:id/github", githubH.Connect)
+		protected.PATCH("/sites/:id/github", githubH.UpdateConnection)
+		protected.DELETE("/sites/:id/github", githubH.Disconnect)
+		protected.POST("/sites/:id/github/authorize", githubH.Authorize)
+		protected.POST("/sites/:id/github/sync", githubH.Resync)
+		protected.POST("/github/oauth/exchange", authLimiter, githubH.Exchange)
 
 		// API Keys
 		protected.GET("/api-keys", apiKeyH.List)

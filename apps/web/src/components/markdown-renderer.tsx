@@ -28,11 +28,26 @@ import {
   resolveMediaUrl,
 } from '@/lib/media';
 import { getSitePrefix } from '@/lib/site-url';
+import {
+  GitHubAlertType,
+  isImagePath,
+  isRelativeRef,
+  maskCode,
+  remarkGitHubAlerts,
+  resolveDocLink,
+  resolveRepoAssetUrl,
+} from '@/lib/markdown-compat';
 
 interface MarkdownRendererProps {
   content: string;
   className?: string;
   siteSlug?: string;
+  /** 相対リンクの基準となる文書のパス（例: "Skills/hoge.md"）。未指定ならルート基準 */
+  docPath?: string;
+  /** リポジトリから同期された画像への相対参照を解決するか（GitHub 由来のページ） */
+  repoAssets?: boolean;
+  /** 限定公開ページの画像を取得するための期限付きトークン */
+  assetToken?: string;
 }
 
 /**
@@ -152,7 +167,9 @@ export function getPageCategoryNames(
  */
 function preprocessMarkdown(content: string, siteSlug?: string): string {
   if (!content) return '';
-  let result = content;
+  // コードの中身は GitHub と同じくそのまま表示するため、独自記法の変換対象から外す
+  const { masked, restore } = maskCode(content);
+  let result = masked;
 
   // 1. "* 斜体*" -> "* *斜体*"
   result = result.replace(/^([ \t]*[*])([ \t]+)(?!\*)([^\n*]+)\*[ \t]*$/gm, '$1$2*$3*');
@@ -166,6 +183,9 @@ function preprocessMarkdown(content: string, siteSlug?: string): string {
 
   // 4. Transform ==highlight== to [text](bg:%23fef08a)
   result = result.replace(/==([^=\n]+)==/g, '[$1](bg:%23fef08a)');
+
+  // 4.1. GitHub でも表示できるハイライト記法 <mark>text</mark>
+  result = result.replace(/<mark>([\s\S]*?)<\/mark>/gi, '[$1](bg:%23fef08a)');
 
   // 4.5. Transform <u>text</u> to [text](underline:true)
   result = result.replace(/<u>([\s\S]*?)<\/u>/gi, '[$1](underline:true)');
@@ -346,7 +366,7 @@ function preprocessMarkdown(content: string, siteSlug?: string): string {
     }
   );
 
-  return result;
+  return restore(result);
 }
 
 function extractText(node: React.ReactNode): string {
@@ -505,6 +525,17 @@ function parseHtmlAttributes(attrString: string): Record<string, any> {
       properties.style = String(val).trim();
     } else if (key === 'align') {
       properties.align = String(val).trim();
+    } else if (key === 'src') {
+      // <img src="..." width="300"> は GitHub 上で画像サイズを指定できる唯一の書き方
+      const trimmed = String(val).trim();
+      const lower = trimmed.toLowerCase();
+      if (!lower.startsWith('javascript:') && !lower.startsWith('vbscript:') && !lower.startsWith('data:text/html')) {
+        properties.src = trimmed;
+      }
+    } else if (key === 'alt') {
+      properties.alt = String(val).trim();
+    } else if ((key === 'width' || key === 'height') && /^\d+%?$/.test(String(val).trim())) {
+      properties[key] = String(val).trim();
     }
   }
 
@@ -624,6 +655,36 @@ function parseRawHtmlToHast(val: string): any[] {
   return nodes;
 }
 
+const VOID_TAGS = new Set(['br', 'hr', 'img', 'wbr']);
+const BLOCKED_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'style']);
+const SELF_MANAGED_TAGS = new Set(['details', 'summary', 'center']);
+
+function pairRawTag(
+  nodes: any[],
+  openIndex: number
+): { tagName: string; properties: Record<string, any>; closeIndex: number } | null {
+  const raw = String(nodes[openIndex]?.value || '').trim();
+  const open = /^<([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^>]*)?)>$/.exec(raw);
+  if (!open || raw.endsWith('/>')) return null;
+  const tagName = open[1].toLowerCase();
+  if (VOID_TAGS.has(tagName) || BLOCKED_TAGS.has(tagName) || SELF_MANAGED_TAGS.has(tagName)) return null;
+
+  let depth = 0;
+  for (let j = openIndex + 1; j < nodes.length; j++) {
+    const node = nodes[j];
+    if (node.type !== 'raw' && node.type !== 'html') continue;
+    const value = String(node.value || '').trim().toLowerCase();
+    if (new RegExp(`^<${tagName}(\\s[^>]*)?>$`).test(value)) depth++;
+    if (value === `</${tagName}>`) {
+      if (depth === 0) {
+        return { tagName, properties: parseHtmlAttributes(open[2] || ''), closeIndex: j };
+      }
+      depth--;
+    }
+  }
+  return null;
+}
+
 /**
  * rehype plugin to transform <details>, <summary>, and raw HTML nodes (<a id="...">, <span ...>, <br>, etc.) into real HAST elements
  */
@@ -638,6 +699,25 @@ function rehypeDetails() {
 
         if (node.type === 'raw' || node.type === 'html') {
           const val = String(node.value || '');
+
+          // 開始タグと終了タグが別ノードになる形（<kbd>x</kbd> や <div align="center">...</div>）は
+          // 間のノードを子要素としてまとめる
+          const paired = pairRawTag(nodes, i);
+          if (paired) {
+            const element = {
+              type: 'element',
+              tagName: paired.tagName,
+              properties: paired.properties,
+              children: transformNodes(nodes.slice(i + 1, paired.closeIndex)),
+            };
+            if (stack.length > 0) {
+              stack[stack.length - 1].children.push(element);
+            } else {
+              result.push(element);
+            }
+            i = paired.closeIndex;
+            continue;
+          }
 
           if (/<details(\s+[^>]*)?>/i.test(val)) {
             const isOpen = /<details\s+[^>]*open/i.test(val);
@@ -1429,7 +1509,22 @@ function MarkdownImage({
   );
 }
 
-export function MarkdownRenderer({ content, className = '', siteSlug }: MarkdownRendererProps) {
+const ALERT_STYLES: Record<GitHubAlertType, { label: string; className: string }> = {
+  note: { label: 'Note', className: 'border-blue-500 bg-blue-50/60 dark:bg-blue-950/30' },
+  tip: { label: 'Tip', className: 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/30' },
+  important: { label: 'Important', className: 'border-violet-500 bg-violet-50/60 dark:bg-violet-950/30' },
+  warning: { label: 'Warning', className: 'border-amber-500 bg-amber-50/60 dark:bg-amber-950/30' },
+  caution: { label: 'Caution', className: 'border-rose-500 bg-rose-50/60 dark:bg-rose-950/30' },
+};
+
+export function MarkdownRenderer({
+  content,
+  className = '',
+  siteSlug,
+  docPath,
+  repoAssets = false,
+  assetToken,
+}: MarkdownRendererProps) {
   const processedContent = React.useMemo(() => preprocessMarkdown(content, siteSlug), [content, siteSlug]);
   const headingTracker = React.useRef(new Map<string, number>());
   headingTracker.current = new Map<string, number>();
@@ -1501,7 +1596,7 @@ export function MarkdownRenderer({ content, className = '', siteSlug }: Markdown
           }
           return url;
         }}
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={[remarkGfm, remarkMath, remarkGitHubAlerts]}
         rehypePlugins={[rehypeHighlight, rehypeKatex, rehypeDetails]}
         components={{
           h1: renderHeading('h1'),
@@ -1752,7 +1847,26 @@ export function MarkdownRenderer({ content, className = '', siteSlug }: Markdown
               );
             }
 
-            // 内部リンク（./README.md, ./02-development-environment.md, page-slug など）の正規化
+            // 同期された画像へのリンク（[図](images/a.png)）は配信 URL へ解決する
+            if (repoAssets && siteSlug && docPath && href && isRelativeRef(href) && isImagePath(href.split('#')[0].split('?')[0])) {
+              const assetUrl = resolveRepoAssetUrl(docPath, siteSlug, href, assetToken);
+              if (assetUrl) {
+                return (
+                  <a
+                    id={anchorId}
+                    href={assetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-500 hover:text-blue-600 underline underline-offset-4 transition-colors font-medium"
+                    {...props}
+                  >
+                    {children}
+                  </a>
+                );
+              }
+            }
+
+            // 内部リンク（./README.md, ./02-development-environment.md, ../Mobs/fuga.md, page-slug など）の正規化
             let targetPath = href || '';
             let hash = '';
             let search = '';
@@ -1769,11 +1883,8 @@ export function MarkdownRenderer({ content, className = '', siteSlug }: Markdown
               targetPath = targetPath.slice(0, searchIdx);
             }
 
-            // 先頭の相対パス記号 './' の除去
-            let cleanSlug = targetPath.replace(/^\.\//, '');
-
-            // .md / .markdown 拡張子の除去
-            cleanSlug = cleanSlug.replace(/\.(?:md|markdown)$/i, '');
+            // 現在の文書を基準に相対パスを解決し、スラッグへ変換する（GitHub 上の相対リンクと同じ意味になる）
+            const cleanSlug = targetPath.startsWith('/') ? targetPath : resolveDocLink(docPath, targetPath);
 
             const lowerClean = cleanSlug.toLowerCase();
             const isHomeLike =
@@ -1787,7 +1898,9 @@ export function MarkdownRenderer({ content, className = '', siteSlug }: Markdown
             if (targetPath.startsWith('/')) {
               // 絶対パスで始まっている場合 (例: /sites/developer/page や /dashboard)
               const cleanAbsPath = targetPath.replace(/\.(?:md|markdown)$/i, '');
-              internalHref = cleanAbsPath + search + hash;
+              // "/Skills/hoge.md" は GitHub ではリポジトリルート基準のパスなのでサイトルート基準で解決する
+              const isRepoRootDoc = cleanAbsPath !== targetPath && siteSlug && !cleanAbsPath.startsWith('/sites/');
+              internalHref = (isRepoRootDoc ? `${getSitePrefix(siteSlug)}${cleanAbsPath}` : cleanAbsPath) + search + hash;
             } else if (siteSlug) {
               const sitePrefix = getSitePrefix(siteSlug);
               if (isHomeLike) {
@@ -1908,6 +2021,19 @@ export function MarkdownRenderer({ content, className = '', siteSlug }: Markdown
             );
           },
           blockquote({ node, children, ...props }: any) {
+            const alert = ALERT_STYLES[props['data-alert'] as GitHubAlertType];
+            if (alert) {
+              const { 'data-alert': _alert, ...rest } = props;
+              return (
+                <blockquote
+                  {...rest}
+                  className={`not-italic border-l-4 rounded-r-lg px-4 py-2 my-4 ${alert.className}`}
+                >
+                  <p className="font-semibold text-sm !my-1">{alert.label}</p>
+                  {renderWithBr(children)}
+                </blockquote>
+              );
+            }
             return (
               <blockquote {...props}>
                 {renderWithBr(children)}
@@ -1916,7 +2042,12 @@ export function MarkdownRenderer({ content, className = '', siteSlug }: Markdown
           },
           img({ src, alt, title, ...props }) {
             const rawSrc = typeof src === 'string' ? src : '';
-            const resolvedSrc = resolveMediaUrl(rawSrc);
+            // リポジトリ内の相対パスの画像は、同期済みの画像として配信する
+            const repoAsset =
+              repoAssets && siteSlug && docPath
+                ? resolveRepoAssetUrl(docPath, siteSlug, rawSrc, assetToken)
+                : null;
+            const resolvedSrc = repoAsset || resolveMediaUrl(rawSrc);
             return (
               <MarkdownImage
                 src={resolvedSrc}

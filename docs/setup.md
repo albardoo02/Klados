@@ -96,6 +96,8 @@ pnpm dev
 | `ALLOW_ORIGINS`    | `http://localhost:3000`                                                              | CORS で許可するオリジン（カンマ区切りで複数指定可）                  |
 | `ENVIRONMENT`      | `development`                                                                        | `development` または `production`（後者で Gin がリリースモードに）   |
 
+GitHub リポジトリ同期を使う場合の `GITHUB_APP_*` は [github-sync.md](./github-sync.md) を参照してください。
+
 ### フロントエンド（Web）
 
 ファイル: `apps/web/.env.local`

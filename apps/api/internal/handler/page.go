@@ -17,7 +17,8 @@ import (
 )
 
 type PageHandler struct {
-	DB *gorm.DB
+	DB     *gorm.DB
+	GitHub *GitHubHandler
 }
 
 type createPageRequest struct {
@@ -164,9 +165,13 @@ func (h *PageHandler) List(c *gin.Context) {
 	if siteID == "" {
 		siteID = c.Param("siteId")
 	}
+	// 権限のない閲覧者には下書き・非公開ページを見せない
+	query := h.DB.Where("site_id = ? AND deleted_at IS NULL", siteID)
+	if !viewerHasSiteAccess(c, h.DB, siteID) {
+		query = query.Where("status = ?", model.PageStatusPublished)
+	}
 	pages := make([]model.Page, 0)
-	if err := h.DB.Where("site_id = ? AND deleted_at IS NULL", siteID).
-		Order("position asc").Find(&pages).Error; err != nil {
+	if err := query.Order("position asc").Find(&pages).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -198,10 +203,24 @@ func (h *PageHandler) Create(c *gin.Context) {
 	sUID := site.ID
 	uUID, _ := uuid.Parse(userID)
 
+	slug, err := NormalizePageSlug(req.Slug)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	var dupCount int64
+	h.DB.Model(&model.Page{}).
+		Where("site_id = ? AND LOWER(slug) = LOWER(?) AND deleted_at IS NULL", sUID, slug).
+		Count(&dupCount)
+	if dupCount > 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "指定されたスラッグは既にこのサイト内の別ページで使用されています"})
+		return
+	}
+
 	page := &model.Page{
 		SiteID:   sUID,
 		ParentID: req.ParentID,
-		Slug:     strings.TrimSpace(req.Slug),
+		Slug:     slug,
 		Title:    strings.TrimSpace(req.Title),
 		Content:  req.Content,
 		Status:   model.PageStatusDraft,
@@ -235,11 +254,16 @@ func (h *PageHandler) Get(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "page not found"})
 		return
 	}
+	if !canViewPage(c, h.DB, &page) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "page not found"})
+		return
+	}
 	PopulatePageCategories(&page)
 	tmp := []model.Page{page}
 	PopulatePageAuthors(h.DB, tmp)
 	page.CreatedBy = tmp[0].CreatedBy
 	page.UpdatedBy = tmp[0].UpdatedBy
+	h.GitHub.DecoratePage(&page, nil, viewerHasSiteAccess(c, h.DB, page.SiteID.String()))
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": page})
 }
 
@@ -253,6 +277,10 @@ func (h *PageHandler) Update(c *gin.Context) {
 		return
 	}
 	page := *pagePtr
+	if isGitHubManaged(&page) {
+		c.JSON(http.StatusConflict, gin.H{"error": githubManagedError})
+		return
+	}
 
 	var req updatePageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -284,10 +312,13 @@ func (h *PageHandler) Update(c *gin.Context) {
 		page.Title = strings.TrimSpace(*req.Title)
 	}
 
-	if req.Slug != nil {
-		newSlug := strings.TrimSpace(*req.Slug)
-		newSlug = strings.TrimPrefix(newSlug, "/")
-		if newSlug != "" && newSlug != page.Slug {
+	if req.Slug != nil && strings.Trim(strings.TrimSpace(*req.Slug), "/") != "" && strings.TrimPrefix(strings.TrimSpace(*req.Slug), "/") != page.Slug {
+		newSlug, err := NormalizePageSlug(*req.Slug)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if newSlug != page.Slug {
 			var dupCount int64
 			h.DB.Model(&model.Page{}).
 				Where("site_id = ? AND LOWER(slug) = LOWER(?) AND id != ? AND deleted_at IS NULL", page.SiteID, newSlug, page.ID).
@@ -334,6 +365,10 @@ func (h *PageHandler) Delete(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if isGitHubManaged(page) {
+		c.JSON(http.StatusConflict, gin.H{"error": githubManagedError})
+		return
+	}
 	if page.Site.ID == uuid.Nil {
 		// PermDeletePages または PermEditPages を持つメンバーにソフトデリート許可
 		if !access.Can(PermDeletePages) && !access.Can(PermEditPages) {
@@ -356,6 +391,11 @@ func (h *PageHandler) Delete(c *gin.Context) {
 
 func (h *PageHandler) GetVersions(c *gin.Context) {
 	id := c.Param("id")
+	var page model.Page
+	if err := h.DB.Where("id = ?", id).First(&page).Error; err != nil || !canViewPage(c, h.DB, &page) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "page not found"})
+		return
+	}
 	versions := make([]model.PageVersion, 0)
 	h.DB.Where("page_id = ?", id).Order("version desc").Limit(50).Find(&versions)
 
@@ -397,7 +437,7 @@ func (h *PageHandler) ListPublicBySlug(c *gin.Context) {
 	}
 
 	pages := make([]model.Page, 0)
-	if err := h.DB.Where("site_id = ? AND status = ? AND deleted_at IS NULL", site.ID, model.PageStatusPublished).
+	if err := h.DB.Where("site_id = ? AND status IN ? AND deleted_at IS NULL", site.ID, viewableStatuses(c, h.DB, &site)).
 		Order("position asc, created_at asc").Find(&pages).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -414,7 +454,9 @@ func (h *PageHandler) GetPublicPage(c *gin.Context) {
 	rawPageSlug := c.Param("pageSlug")
 
 	// If route matches /sites/:slug/pages/*pageSlug/comments, delegate to CommentHandler.ListPublic
-	if strings.HasSuffix(rawPageSlug, "/comments") || rawPageSlug == "/comments" || rawPageSlug == "comments" {
+	// (ただし "Skills/comments" のように同名のページが実在する場合はページを返す)
+	if (strings.HasSuffix(rawPageSlug, "/comments") || rawPageSlug == "/comments" || rawPageSlug == "comments") &&
+		!h.pageExistsAtSlug(siteSlug, strings.Trim(rawPageSlug, "/")) {
 		commentH := &CommentHandler{DB: h.DB}
 		commentH.ListPublic(c)
 		return
@@ -429,6 +471,8 @@ func (h *PageHandler) GetPublicPage(c *gin.Context) {
 	if !CheckSiteAccess(c, &site) {
 		return
 	}
+
+	statuses := viewableStatuses(c, h.DB, &site)
 
 	pageSlug := strings.Trim(rawPageSlug, "/")
 	unescaped, _ := url.PathUnescape(pageSlug)
@@ -446,10 +490,10 @@ func (h *PageHandler) GetPublicPage(c *gin.Context) {
 	var page model.Page
 	var err error
 	if isHomeLike {
-		err = h.DB.Where("site_id = ? AND LOWER(slug) IN ('index', 'home', 'readme', '') AND status = ? AND deleted_at IS NULL",
-			site.ID, model.PageStatusPublished).Order("position asc, created_at asc").First(&page).Error
+		err = h.DB.Where("site_id = ? AND LOWER(slug) IN ('index', 'home', 'readme', '') AND status IN ? AND deleted_at IS NULL",
+			site.ID, statuses).Order("position asc, created_at asc").First(&page).Error
 		if err != nil {
-			err = h.DB.Where("site_id = ? AND status = ? AND deleted_at IS NULL", site.ID, model.PageStatusPublished).
+			err = h.DB.Where("site_id = ? AND status IN ? AND deleted_at IS NULL", site.ID, statuses).
 				Order("position asc, created_at asc").First(&page).Error
 		}
 	} else {
@@ -467,8 +511,8 @@ func (h *PageHandler) GetPublicPage(c *gin.Context) {
 				possibleSlugs = append(possibleSlugs, unescapedTrimmed, "/"+unescapedTrimmed)
 			}
 		}
-		err = h.DB.Where("site_id = ? AND slug IN ? AND status = ? AND deleted_at IS NULL",
-			site.ID, possibleSlugs, model.PageStatusPublished).First(&page).Error
+		err = h.DB.Where("site_id = ? AND slug IN ? AND status IN ? AND deleted_at IS NULL",
+			site.ID, possibleSlugs, statuses).First(&page).Error
 	}
 
 	if err != nil {
@@ -502,7 +546,19 @@ func (h *PageHandler) GetPublicPage(c *gin.Context) {
 	PopulatePageAuthors(h.DB, tmp)
 	page.CreatedBy = tmp[0].CreatedBy
 	page.UpdatedBy = tmp[0].UpdatedBy
+	h.GitHub.DecoratePage(&page, &site, viewerHasSiteAccess(c, h.DB, site.ID.String()))
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": page})
+}
+
+// pageExistsAtSlug は公開されているページがそのスラッグに実在するかを返す
+func (h *PageHandler) pageExistsAtSlug(siteSlug, pageSlug string) bool {
+	var count int64
+	h.DB.Table("pages").
+		Joins("JOIN sites ON sites.id = pages.site_id").
+		Where("(LOWER(sites.slug) = LOWER(?) OR LOWER(sites.custom_domain) = LOWER(?)) AND pages.slug = ? AND pages.deleted_at IS NULL AND pages.status = ?",
+			siteSlug, siteSlug, pageSlug, model.PageStatusPublished).
+		Count(&count)
+	return count > 0
 }
 
 // ListTrash lists soft-deleted pages for a site (GET /v1/sites/:id/trash)
@@ -510,6 +566,9 @@ func (h *PageHandler) ListTrash(c *gin.Context) {
 	siteID := c.Param("id")
 	if siteID == "" {
 		siteID = c.Param("siteId")
+	}
+	if _, _, ok := requireSitePerm(c, h.DB, siteID, PermView); !ok {
+		return
 	}
 	pages := make([]model.Page, 0)
 	if err := h.DB.Where("site_id = ? AND deleted_at IS NOT NULL", siteID).
@@ -529,6 +588,10 @@ func (h *PageHandler) Restore(c *gin.Context) {
 		return
 	}
 	page := *pagePtr
+	if isGitHubManaged(&page) {
+		c.JSON(http.StatusConflict, gin.H{"error": githubManagedError})
+		return
+	}
 
 	if err := h.DB.Model(&model.Page{}).Where("id = ?", id).Updates(map[string]interface{}{
 		"deleted_at": nil,
@@ -565,6 +628,10 @@ func (h *PageHandler) Revert(c *gin.Context) {
 		return
 	}
 	page := *pagePtr
+	if isGitHubManaged(&page) {
+		c.JSON(http.StatusConflict, gin.H{"error": githubManagedError})
+		return
+	}
 
 	var targetVersion model.PageVersion
 	if err := h.DB.Where("page_id = ? AND version = ?", page.ID, ver).First(&targetVersion).Error; err != nil {
@@ -724,9 +791,12 @@ func (h *PageHandler) Search(c *gin.Context) {
 	var pages []model.Page
 	likeEscaper := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 	pattern := "%" + likeEscaper.Replace(strings.ToLower(q)) + "%"
-	if err := h.DB.Where("site_id = ? AND deleted_at IS NULL AND (LOWER(title) LIKE ? OR LOWER(content) LIKE ?)",
-		siteID, pattern, pattern).
-		Order("updated_at desc").Find(&pages).Error; err != nil {
+	query := h.DB.Where("site_id = ? AND deleted_at IS NULL AND (LOWER(title) LIKE ? OR LOWER(content) LIKE ?)",
+		siteID, pattern, pattern)
+	if !viewerHasSiteAccess(c, h.DB, siteID) {
+		query = query.Where("status = ?", model.PageStatusPublished)
+	}
+	if err := query.Order("updated_at desc").Find(&pages).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -747,4 +817,95 @@ func (h *PageHandler) Search(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": results})
+}
+
+type moveFolderRequest struct {
+	From string `json:"from" binding:"required"`
+	To   string `json:"to"`
+}
+
+// MoveFolder はフォルダ配下のページをまとめて移動する (POST /v1/sites/:id/folders/move)。
+// フォルダの実体はスラッグのパス要素なので、配下のスラッグを書き換えるだけで済む。
+func (h *PageHandler) MoveFolder(c *gin.Context) {
+	site, _, ok := requireSitePerm(c, h.DB, c.Param("id"), PermEditPages)
+	if !ok {
+		return
+	}
+	var req moveFolderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	from, err := NormalizePageSlug(req.From)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	to, err := NormalizeFolderPath(req.To)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if to == from {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"moved": 0}})
+		return
+	}
+
+	var all []model.Page
+	if err := h.DB.Where("site_id = ? AND deleted_at IS NULL", site.ID).Find(&all).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	newSlugs := make(map[uuid.UUID]string)
+	for i := range all {
+		p := &all[i]
+		if p.Slug != from && !strings.HasPrefix(p.Slug, from+"/") {
+			continue
+		}
+		if isGitHubManaged(p) {
+			c.JSON(http.StatusConflict, gin.H{"error": githubManagedError})
+			return
+		}
+		rest := strings.TrimPrefix(strings.TrimPrefix(p.Slug, from), "/")
+		switch {
+		case rest != "" && to != "":
+			newSlugs[p.ID] = to + "/" + rest
+		case rest != "":
+			newSlugs[p.ID] = rest
+		case to != "":
+			newSlugs[p.ID] = to
+		default:
+			// フォルダのトップページをルートへ移す場合はフォルダ名をページ名として残す
+			newSlugs[p.ID] = from[strings.LastIndex(from, "/")+1:]
+		}
+	}
+	if len(newSlugs) == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "フォルダが見つかりません"})
+		return
+	}
+	for i := range all {
+		if _, moving := newSlugs[all[i].ID]; moving {
+			continue
+		}
+		for _, next := range newSlugs {
+			if strings.EqualFold(all[i].Slug, next) {
+				c.JSON(http.StatusConflict, gin.H{"error": "移動先に同じ名前のページがあります: " + next})
+				return
+			}
+		}
+	}
+
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
+		for id, next := range newSlugs {
+			if err := tx.Model(&model.Page{}).Where("id = ?", id).Update("slug", next).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"moved": len(newSlugs)}})
 }

@@ -214,3 +214,34 @@ func requirePagePerm(c *gin.Context, db *gorm.DB, pageID string, perm SitePerm, 
 	}
 	return &page, access, true
 }
+
+// viewerHasSiteAccess は閲覧者がサイトのメンバー（下書き・非公開ページを見られる）かを返す
+func viewerHasSiteAccess(c *gin.Context, db *gorm.DB, siteRef string) bool {
+	uid := currentUserID(c)
+	if uid == uuid.Nil {
+		return false
+	}
+	site, err := findSiteByRef(db, siteRef)
+	if err != nil {
+		return false
+	}
+	return ResolveSiteAccess(db, site, uid).HasAccess()
+}
+
+// canViewPage は公開済みページなら誰でも、それ以外はサイトのメンバーのみ true を返す
+func canViewPage(c *gin.Context, db *gorm.DB, page *model.Page) bool {
+	if page.Status == model.PageStatusPublished && page.DeletedAt == nil {
+		return true
+	}
+	return viewerHasSiteAccess(c, db, page.SiteID.String())
+}
+
+// viewableStatuses は公開ビューで閲覧者に見せてよいページステータスを返す。
+// 下書きは従来どおり公開ビューには出さず、メンバーには非公開ページのみ追加で見せる。
+func viewableStatuses(c *gin.Context, db *gorm.DB, site *model.Site) []model.PageStatus {
+	statuses := []model.PageStatus{model.PageStatusPublished}
+	if uid := currentUserID(c); uid != uuid.Nil && ResolveSiteAccess(db, site, uid).HasAccess() {
+		statuses = append(statuses, model.PageStatusPrivate)
+	}
+	return statuses
+}

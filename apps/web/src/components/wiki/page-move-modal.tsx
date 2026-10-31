@@ -7,6 +7,7 @@ import { Edit2, X, Loader2, ArrowRight, FolderTree, Plus } from 'lucide-react';
 import { pagesApi, categoriesApi, CategorySummary } from '@/lib/api';
 import { getSitePageHref } from '@/lib/site-url';
 import { getPageCategoryNames } from '@/components/markdown-renderer';
+import { baseNameOfSlug, folderOfSlug, joinSlug, listFolders } from '@/lib/folder-tree';
 
 interface PageMoveModalProps {
   isOpen: boolean;
@@ -31,6 +32,9 @@ export function PageMoveModal({ isOpen, onClose, page, siteSlug, siteId }: PageM
   const [categories, setCategories] = useState<string[]>(() => getPageCategoryNames(page));
   const [categoryInput, setCategoryInput] = useState('');
   const [existingCategories, setExistingCategories] = useState<CategorySummary[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
+  // 入力途中の "Skills/" を保持するため、フォルダ欄はスラッグとは別に状態を持つ
+  const [folderInput, setFolderInput] = useState(() => folderOfSlug(page.slug || ''));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,11 +42,16 @@ export function PageMoveModal({ isOpen, onClose, page, siteSlug, siteId }: PageM
     if (isOpen) {
       setTitle(page.title);
       setSlug(page.slug || '');
+      setFolderInput(folderOfSlug(page.slug || ''));
       setCategories(getPageCategoryNames(page));
       setCategoryInput('');
       setError(null);
 
       if (siteId && siteId !== 'demo-site') {
+        pagesApi
+          .list(siteId)
+          .then((res) => setFolders(listFolders(res.data?.data || [])))
+          .catch(() => setFolders([]));
         categoriesApi
           .listForSite(siteId)
           .then((res) => setExistingCategories(res.data?.data || []))
@@ -157,6 +166,28 @@ export function PageMoveModal({ isOpen, onClose, page, siteSlug, siteId }: PageM
 
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              移動先フォルダ
+            </label>
+            <input
+              type="text"
+              value={folderInput}
+              onChange={(e) => {
+                setFolderInput(e.target.value);
+                setSlug(joinSlug(e.target.value, baseNameOfSlug(slug)));
+              }}
+              list="page-move-folder-options"
+              placeholder="ルート（空欄）または Skills など"
+              className="w-full text-xs font-mono px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+            <datalist id="page-move-folder-options">
+              {folders.map((f) => (
+                <option key={f} value={f} />
+              ))}
+            </datalist>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
               スラッグ (URLパス)
             </label>
             <div className="flex items-center">
@@ -167,7 +198,10 @@ export function PageMoveModal({ isOpen, onClose, page, siteSlug, siteId }: PageM
                 type="text"
                 required
                 value={slug}
-                onChange={(e) => setSlug(e.target.value)}
+                onChange={(e) => {
+                  setSlug(e.target.value);
+                  setFolderInput(folderOfSlug(e.target.value));
+                }}
                 className="w-full text-xs font-mono px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-r-xl focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
             </div>

@@ -370,6 +370,12 @@ func (h *MediaHandler) ServeFile(c *gin.Context) {
 	key := c.Param("key")
 	key = strings.TrimPrefix(key, "/")
 
+	// GitHub から取り込んだ画像は公開範囲を判定する ServeAsset からのみ配信する
+	if strings.HasPrefix(key, "github/") {
+		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
+		return
+	}
+
 	if h.Storage != nil {
 		rc, size, cType, err := h.Storage.Get(c.Request.Context(), key)
 		if err == nil {

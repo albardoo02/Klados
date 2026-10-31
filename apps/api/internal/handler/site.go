@@ -15,9 +15,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/klados/api/internal/mdcompat"
 	"github.com/klados/api/internal/model"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/datatypes"
+	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 )
 
@@ -336,6 +338,7 @@ func (h *SiteHandler) GetBySlug(c *gin.Context) {
 	var role string
 	var perms model.SitePermissions
 
+	viewable := []model.PageStatus{model.PageStatusPublished}
 	token := extractTokenFromHeaderOrCookie(c)
 	if token != "" && h.JWTSecret != "" {
 		claims := jwt.MapClaims{}
@@ -346,6 +349,9 @@ func (h *SiteHandler) GetBySlug(c *gin.Context) {
 			if sub, ok := claims["sub"].(string); ok {
 				if uid, err := uuid.Parse(sub); err == nil {
 					access := ResolveSiteAccess(h.DB, &site, uid)
+					if access.HasAccess() {
+						viewable = append(viewable, model.PageStatusPrivate)
+					}
 					role = string(access.Role)
 					isOwner = access.IsOwner || access.IsRoot
 					canEdit = access.Can(PermEditPages) || access.Can(PermManageSettings)
@@ -357,7 +363,7 @@ func (h *SiteHandler) GetBySlug(c *gin.Context) {
 	}
 
 	pages := make([]model.Page, 0)
-	h.DB.Where("site_id = ? AND status = ? AND deleted_at IS NULL", site.ID, model.PageStatusPublished).
+	h.DB.Where("site_id = ? AND status IN ? AND deleted_at IS NULL", site.ID, viewable).
 		Order("position asc, created_at asc").
 		Find(&pages)
 	PopulatePagesCategories(pages)
@@ -581,26 +587,45 @@ func (h *SiteHandler) Export(c *gin.Context) {
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
 
+	// format=github は GitHub 上でも崩れない記法へ変換し、そのままリポジトリへ置ける形にする
+	githubFormat := c.Query("format") == "github"
+
 	for _, page := range pages {
-		cleanSlug := strings.Trim(page.Slug, "/")
-		if cleanSlug == "" {
-			cleanSlug = "index"
+		// ZIP 内のパスとして安全なスラッグだけを使う（既存の不正なスラッグは平坦化する）
+		cleanSlug, err := NormalizePageSlug(page.Slug)
+		if err != nil {
+			cleanSlug = strings.NewReplacer("/", "-", `\`, "-", "..", "-").Replace(strings.Trim(page.Slug, "/"))
+			if cleanSlug == "" {
+				cleanSlug = "index"
+			}
 		}
+
+		var content string
 		filename := cleanSlug + ".md"
+		if githubFormat {
+			if mdcompat.IsHomeSlug(cleanSlug) {
+				filename = "README.md"
+			}
+			content, err = githubExportDocument(&page, cleanSlug)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to build frontmatter"})
+				return
+			}
+		} else {
+			createdAtStr := page.CreatedAt.Format(time.RFC3339)
+			updatedAtStr := page.UpdatedAt.Format(time.RFC3339)
 
-		createdAtStr := page.CreatedAt.Format(time.RFC3339)
-		updatedAtStr := page.UpdatedAt.Format(time.RFC3339)
+			frontmatter := fmt.Sprintf("---\ntitle: \"%s\"\nslug: \"%s\"\nstatus: \"%s\"\nposition: %d\ncreated_at: \"%s\"\nupdated_at: \"%s\"\n---\n\n",
+				strings.ReplaceAll(page.Title, `"`, `\"`),
+				strings.ReplaceAll(page.Slug, `"`, `\"`),
+				page.Status,
+				page.Position,
+				createdAtStr,
+				updatedAtStr,
+			)
 
-		frontmatter := fmt.Sprintf("---\ntitle: \"%s\"\nslug: \"%s\"\nstatus: \"%s\"\nposition: %d\ncreated_at: \"%s\"\nupdated_at: \"%s\"\n---\n\n",
-			strings.ReplaceAll(page.Title, `"`, `\"`),
-			strings.ReplaceAll(page.Slug, `"`, `\"`),
-			page.Status,
-			page.Position,
-			createdAtStr,
-			updatedAtStr,
-		)
-
-		content := frontmatter + page.Content
+			content = frontmatter + page.Content
+		}
 
 		w, err := zw.Create(filename)
 		if err != nil {
@@ -621,4 +646,32 @@ func (h *SiteHandler) Export(c *gin.Context) {
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s-export.zip\"", site.Slug))
 	c.Data(http.StatusOK, "application/zip", buf.Bytes())
+}
+
+// githubExportDocument はページを GitHub 上でも読みやすい Markdown 文書に変換する
+func githubExportDocument(page *model.Page, slug string) (string, error) {
+	body, inlineCategories := mdcompat.ToGitHubSafe(page.Content, slug)
+	categories := page.GetFrontmatterCategories()
+	seen := make(map[string]bool, len(categories))
+	for _, name := range categories {
+		seen[strings.ToLower(name)] = true
+	}
+	for _, name := range inlineCategories {
+		if !seen[strings.ToLower(name)] {
+			seen[strings.ToLower(name)] = true
+			categories = append(categories, name)
+		}
+	}
+	frontmatter := map[string]interface{}{"title": page.Title}
+	if len(categories) > 0 {
+		frontmatter["categories"] = categories
+	}
+	if page.Status != model.PageStatusPublished {
+		frontmatter["draft"] = true
+	}
+	encoded, err := yaml.Marshal(frontmatter)
+	if err != nil {
+		return "", err
+	}
+	return "---\n" + string(encoded) + "---\n\n" + body, nil
 }

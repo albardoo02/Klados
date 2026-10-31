@@ -25,6 +25,16 @@ type Config struct {
 	GithubClientSecret string
 	DiscordClientID    string
 	DiscordClientSecret string
+	// GitHub App（リポジトリ同期用。ログイン用 OAuth App とは別物）
+	GithubAppID            string
+	GithubAppSlug          string
+	GithubAppClientID      string
+	GithubAppClientSecret  string
+	GithubAppPrivateKey    string
+	GithubAppWebhookSecret string
+	GithubAPIBaseURL       string
+	GithubWebBaseURL       string
+	GithubSyncIntervalMin  string
 	// TrustedProxies はX-Forwarded-Forを信頼するプロキシ(カンマ区切りのIP/CIDR)。空の場合は設定しない
 	TrustedProxies string
 }
@@ -59,6 +69,15 @@ func Load() *Config {
 		GithubClientSecret: getEnv("GITHUB_CLIENT_SECRET", ""),
 		DiscordClientID:    getEnv("DISCORD_CLIENT_ID", ""),
 		DiscordClientSecret: getEnv("DISCORD_CLIENT_SECRET", ""),
+		GithubAppID:            getEnv("GITHUB_APP_ID", ""),
+		GithubAppSlug:          getEnv("GITHUB_APP_SLUG", ""),
+		GithubAppClientID:      getEnv("GITHUB_APP_CLIENT_ID", ""),
+		GithubAppClientSecret:  getEnv("GITHUB_APP_CLIENT_SECRET", ""),
+		GithubAppPrivateKey:    getEnv("GITHUB_APP_PRIVATE_KEY", ""),
+		GithubAppWebhookSecret: getEnv("GITHUB_APP_WEBHOOK_SECRET", ""),
+		GithubAPIBaseURL:       getEnv("GITHUB_API_BASE_URL", "https://api.github.com"),
+		GithubWebBaseURL:       getEnv("GITHUB_WEB_BASE_URL", "https://github.com"),
+		GithubSyncIntervalMin:  getEnv("GITHUB_SYNC_INTERVAL_MINUTES", "10"),
 		TrustedProxies:     getEnv("TRUSTED_PROXIES", ""),
 	}
 }

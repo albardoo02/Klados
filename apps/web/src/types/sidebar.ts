@@ -1,3 +1,5 @@
+import { buildPageTree, PageTreeNode } from '@/lib/folder-tree';
+
 export interface SidebarLink {
   id: string;
   title: string;
@@ -23,16 +25,27 @@ export interface SidebarConfig {
  * 既存のフラットなページ一覧からデフォルトのサイドバー構成を生成する
  */
 export function generateDefaultSidebar(pages: Array<{ id: string; slug: string; title: string }>): SidebarSection[] {
+  type DefaultPage = { id: string; slug: string; title: string };
+  const toLink = (node: PageTreeNode<DefaultPage>): SidebarLink => {
+    const p = node.page;
+    const link: SidebarLink = {
+      id: p?.id || p?.slug || `folder-${node.path}`,
+      title: p?.title || node.name,
+      url: !p || p.slug === 'index' || p.slug === 'home' || p.slug === '' ? '' : p.slug,
+      isExternal: false,
+    };
+    // スラッグのパス要素がそのままフォルダになる（"Skills/hoge" -> Skills > hoge）
+    if (node.children.length > 0) {
+      link.children = node.children.map(toLink);
+      link.defaultOpen = false;
+    }
+    return link;
+  };
   return [
     {
       id: 'sec-main',
       title: '全体',
-      links: pages.map((p) => ({
-        id: p.id || p.slug,
-        title: p.title,
-        url: p.slug === 'index' || p.slug === 'home' || p.slug === '' ? '' : p.slug,
-        isExternal: false,
-      })),
+      links: buildPageTree(pages).map(toLink),
     },
   ];
 }
@@ -279,11 +292,15 @@ export function stringifyMediaWikiSidebar(sections: SidebarSection[]): string {
 export function containsUrl(item: SidebarLink, targetUrl: string): boolean {
   const cleanTarget = targetUrl.replace(/^\//, '');
   const cleanItemUrl = item.url.replace(/^\//, '');
+  // URL を持たないフォルダ自身はどのページにも一致しない
+  const isBareFolder = item.children !== undefined && cleanItemUrl === '';
 
-  if (cleanTarget === cleanItemUrl) return true;
-  if ((cleanTarget === '' || cleanTarget === 'index' || cleanTarget === 'home') &&
-      (cleanItemUrl === '' || cleanItemUrl === 'index' || cleanItemUrl === 'home')) {
-    return true;
+  if (!isBareFolder) {
+    if (cleanTarget === cleanItemUrl) return true;
+    if ((cleanTarget === '' || cleanTarget === 'index' || cleanTarget === 'home') &&
+        (cleanItemUrl === '' || cleanItemUrl === 'index' || cleanItemUrl === 'home')) {
+      return true;
+    }
   }
 
   if (item.children && item.children.length > 0) {

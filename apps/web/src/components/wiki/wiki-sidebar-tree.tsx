@@ -95,6 +95,8 @@ export function WikiSidebarTree({
   // アイテムが現在のページとしてアクティブか判定
   const isItemActive = useCallback(
     (item: SidebarLink) => {
+      // URL を持たないフォルダはトップページ扱いにしない
+      if (item.children !== undefined && !item.url) return false;
       const cleanUrl = item.url.replace(/^\//, '');
       const isRoot =
         cleanUrl === '' || cleanUrl === 'index' || cleanUrl === 'home';

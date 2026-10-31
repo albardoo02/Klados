@@ -16,6 +16,9 @@ const (
 	PageStatusDraft     PageStatus = "draft"
 	PageStatusPublished PageStatus = "published"
 	PageStatusTrashed   PageStatus = "trashed"
+	// PageStatusPrivate はサイトメンバーのみ閲覧できるページ（Private リポジトリ由来など）。
+	// 公開系のクエリは status = published のみを返すため、既定で一般公開されない。
+	PageStatusPrivate PageStatus = "private"
 )
 
 type PageAuthorSummary struct {
@@ -45,6 +48,15 @@ type Page struct {
 	Site        Site               `gorm:"foreignKey:SiteID" json:"-"`
 	CreatedAt   time.Time          `json:"created_at"`
 	UpdatedAt   time.Time          `json:"updated_at"`
+
+	// GitHub 同期: Source が "github" のページはリポジトリを正とし、Klados 上では編集できない
+	Source       string `gorm:"type:varchar(32);default:'';index" json:"source,omitempty"`
+	SourcePath   string `gorm:"type:text" json:"source_path,omitempty"`
+	SourceSHA    string `json:"-"`
+	SourceCommit string `json:"source_commit,omitempty"`
+	SourceDraft  bool   `gorm:"default:false" json:"-"`
+	SourceURL    string `gorm:"-" json:"source_url,omitempty"`
+	AssetToken   string `gorm:"-" json:"asset_token,omitempty"`
 }
 
 func (p *Page) GetFrontmatterCategories() []string {

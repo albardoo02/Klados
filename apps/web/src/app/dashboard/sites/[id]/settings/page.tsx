@@ -17,6 +17,7 @@ import Link from 'next/link';
 import { useState, useEffect } from 'react';
 import { resolveMediaUrl } from '@/lib/media';
 import { MediaLibraryModal } from '@/components/media-library-modal';
+import { GitHubSyncPanel } from '@/components/github-sync-panel';
 import {
   ArrowLeft,
   Globe,
@@ -512,6 +513,21 @@ export default function SiteSettingsPage() {
     try {
       await downloadSiteZip(site, pages);
       setSaveSuccessMsg('サイトのZIPエクスポートが完了しました');
+      setTimeout(() => setSaveSuccessMsg(null), 3500);
+    } catch (err: any) {
+      alert('エクスポートに失敗しました: ' + (err?.message || '不明なエラー'));
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  // 独自記法を GitHub でも崩れない記法へ変換してエクスポート（既存ページをリポジトリへ移す用途）
+  const handleExportGitHub = async () => {
+    if (!site) return;
+    setIsExporting(true);
+    try {
+      await downloadSiteZip(site, pages, 'github');
+      setSaveSuccessMsg('GitHub 用のZIPエクスポートが完了しました');
       setTimeout(() => setSaveSuccessMsg(null), 3500);
     } catch (err: any) {
       alert('エクスポートに失敗しました: ' + (err?.message || '不明なエラー'));
@@ -1904,6 +1920,9 @@ export default function SiteSettingsPage() {
           </div>
         </div>
 
+        {/* GitHub リポジトリ同期 */}
+        <GitHubSyncPanel siteId={id} />
+
         {/* データ管理 & サーバー移行 (Backup / Restore) */}
         <div className="bg-card border border-border rounded-2xl p-6 shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-3 border-b border-border">
@@ -1931,6 +1950,16 @@ export default function SiteSettingsPage() {
                 <Download className="size-3.5 text-blue-600" />
                 <span>ページをZIPで保存</span>
               </a>
+              <button
+                type="button"
+                onClick={handleExportGitHub}
+                disabled={isExporting}
+                title="Wiki リンクやハイライトなどの独自記法を、GitHub 上でも崩れない記法へ変換します"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-border bg-background hover:bg-muted text-foreground text-xs font-semibold cursor-pointer shadow-2xs transition-colors self-start disabled:opacity-50"
+              >
+                <Download className="size-3.5 text-blue-600" />
+                <span>GitHub 用に変換してZIPで保存</span>
+              </button>
             </div>
 
             {/* 画像一括エクスポート & インポート */}

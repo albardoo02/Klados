@@ -33,6 +33,10 @@ func (h *CommentHandler) List(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "page not found"})
 		return
 	}
+	if !canViewPage(c, h.DB, &page) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "page not found"})
+		return
+	}
 
 	var comments []model.Comment
 	if err := h.DB.Where("page_id = ?", page.ID).Order("created_at asc").Find(&comments).Error; err != nil {
@@ -54,6 +58,10 @@ func (h *CommentHandler) Create(c *gin.Context) {
 
 	var page model.Page
 	if err := h.DB.Where("id = ? AND deleted_at IS NULL", pageID).First(&page).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "page not found"})
+		return
+	}
+	if !canViewPage(c, h.DB, &page) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "page not found"})
 		return
 	}

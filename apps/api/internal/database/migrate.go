@@ -21,5 +21,7 @@ func Migrate(db *gorm.DB) error {
 		&model.AuthConfig{},
 		&model.AuthRoutingRule{},
 		&model.OAuthRelayTicket{},
+		&model.GitHubConnection{},
+		&model.GitHubAsset{},
 	)
 }

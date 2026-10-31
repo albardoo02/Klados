@@ -115,7 +115,7 @@ export function ImportMarkdownModal({
   const handleSlugChange = (index: number, val: string) => {
     setParsedPages((prev) => {
       const next = [...prev];
-      next[index].slug = val.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
+      next[index].slug = val.toLowerCase().replace(/[^a-z0-9-_/]/g, '-');
       return next;
     });
   };

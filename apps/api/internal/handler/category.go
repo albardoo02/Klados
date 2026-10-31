@@ -412,6 +412,10 @@ func (h *CategoryHandler) ListForSite(c *gin.Context) {
 	if siteID == "" {
 		siteID = c.Param("siteId")
 	}
+	// カテゴリ名や件数から非公開ページの存在が漏れないようメンバーに限定する
+	if _, _, ok := requireSitePerm(c, h.DB, siteID, PermView); !ok {
+		return
+	}
 
 	type SiteCategoryItem struct {
 		Name             string `json:"name"`

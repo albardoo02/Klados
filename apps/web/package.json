@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node --test src/lib/folder-tree.test.ts src/lib/markdown-compat.test.ts",
     "translate": "node scripts/translate.mjs"
   },
   "dependencies": {

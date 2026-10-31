@@ -359,8 +359,82 @@ export const sitesApi = {
     api.post(`/sites/${id}/custom-domain/check`, { domain }),
   search: (id: string, query: string) =>
     api.get(`/sites/${id}/search?q=${encodeURIComponent(query)}`),
-  exportZip: (id: string) =>
-    api.get(`/sites/${id}/export`, { responseType: 'blob' }),
+  exportZip: (id: string, format?: 'github') =>
+    api.get(`/sites/${id}/export${format ? `?format=${format}` : ''}`, { responseType: 'blob' }),
+  moveFolder: (id: string, from: string, to: string) =>
+    api.post(`/sites/${id}/folders/move`, { from, to }),
+};
+
+// --- GitHub リポジトリ同期 ---
+export interface GitHubSyncWarning {
+  path: string;
+  code: string;
+  line?: number;
+  message: string;
+  suggestion?: string;
+}
+
+export interface GitHubConnection {
+  id: string;
+  site_id: string;
+  repo_full_name: string;
+  repo_private: boolean;
+  branch: string;
+  content_root: string;
+  private_visibility: 'members' | 'public';
+  status: 'idle' | 'syncing' | 'error' | 'disconnected';
+  last_synced_sha: string;
+  last_synced_at: string | null;
+  last_error: string;
+  last_stats: {
+    added: number;
+    updated: number;
+    renamed: number;
+    removed: number;
+    unchanged: number;
+    skipped: number;
+    assets: number;
+  } | null;
+  warnings: GitHubSyncWarning[] | null;
+}
+
+export interface GitHubStatus {
+  enabled: boolean;
+  can_manage: boolean;
+  connection: GitHubConnection | null;
+  install_url: string;
+  repo_url?: string;
+}
+
+export interface GitHubRepoChoice {
+  id: number;
+  full_name: string;
+  private: boolean;
+  default_branch: string;
+  installation_id: number;
+}
+
+export const githubApi = {
+  status: (siteId: string) => api.get<{ data: GitHubStatus }>(`/sites/${siteId}/github`),
+  authorize: (siteId: string) => api.post<{ data: { url: string } }>(`/sites/${siteId}/github/authorize`),
+  exchange: (code: string, state: string) =>
+    api.post<{
+      data: {
+        site_id: string;
+        site_slug: string;
+        repositories: GitHubRepoChoice[];
+        grant: string;
+        install_url: string;
+      };
+    }>('/github/oauth/exchange', { code, state }),
+  connect: (
+    siteId: string,
+    data: { grant: string; repo_id: number; branch?: string; content_root?: string; private_visibility?: string }
+  ) => api.post(`/sites/${siteId}/github`, data),
+  update: (siteId: string, data: { branch?: string; content_root?: string; private_visibility?: string }) =>
+    api.patch(`/sites/${siteId}/github`, data),
+  disconnect: (siteId: string) => api.delete(`/sites/${siteId}/github`),
+  sync: (siteId: string) => api.post(`/sites/${siteId}/github/sync`),
 };
 
 // --- Members & RBAC ---
@@ -436,11 +510,17 @@ export interface PageItem {
     categories?: string[];
     [key: string]: any;
   };
-  status: 'draft' | 'published' | 'trashed';
+  status: 'draft' | 'published' | 'trashed' | 'private';
   position?: number;
   created_at: string;
   updated_at: string;
   deleted_at?: string | null;
+  /** 'github' のページはリポジトリを正とし、Klados 上では編集できない */
+  source?: string;
+  source_path?: string;
+  source_commit?: string;
+  source_url?: string;
+  asset_token?: string;
 }
 
 export const pagesApi = {
@@ -843,11 +923,12 @@ export const apiKeysApi = {
 // --- ZIP エクスポート ヘルパー ---
 export async function downloadSiteZip(
   site: { id: string; title: string; slug: string; description?: string },
-  pages: Array<{ title: string; slug: string; content?: string; updated_at?: string }>
+  pages: Array<{ title: string; slug: string; content?: string; updated_at?: string }>,
+  format?: 'github'
 ): Promise<void> {
   // まずサーバー側エンドポイント GET /v1/sites/:id/export を試す
   try {
-    const res = await sitesApi.exportZip(site.id);
+    const res = await sitesApi.exportZip(site.id, format);
     if (res.data && res.data.size > 50) {
       const blob = new Blob([res.data], { type: 'application/zip' });
       const downloadUrl = window.URL.createObjectURL(blob);

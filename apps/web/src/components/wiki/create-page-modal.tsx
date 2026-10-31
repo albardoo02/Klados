@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { FilePlus, X, Loader2, Sparkles, AlertCircle } from 'lucide-react';
 import { pagesApi } from '@/lib/api';
+import { joinSlug, listFolders } from '@/lib/folder-tree';
 
 interface CreatePageModalProps {
   isOpen: boolean;
@@ -24,6 +25,8 @@ export function CreatePageModal({
   const [title, setTitle] = useState('');
   const [slug, setSlug] = useState('');
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
+  const [folder, setFolder] = useState('');
+  const [folders, setFolders] = useState<string[]>([]);
   const [category, setCategory] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,10 +36,17 @@ export function CreatePageModal({
       setTitle('');
       setSlug('');
       setSlugManuallyEdited(false);
+      setFolder('');
       setCategory('');
       setError(null);
+      if (siteId && siteId !== 'demo-site') {
+        pagesApi
+          .list(siteId)
+          .then((res) => setFolders(listFolders(res.data?.data || [])))
+          .catch(() => setFolders([]));
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, siteId]);
 
   if (!isOpen) return null;
 
@@ -78,6 +88,7 @@ export function CreatePageModal({
 
     // 先頭のスラッシュや拡張子の除去
     finalSlug = finalSlug.replace(/^\/+/, '').replace(/\.(?:md|markdown)$/i, '');
+    finalSlug = joinSlug(folder.trim(), finalSlug);
 
     setIsLoading(true);
     setError(null);
@@ -162,12 +173,31 @@ export function CreatePageModal({
           </div>
 
           <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              フォルダ (任意)
+            </label>
+            <input
+              type="text"
+              value={folder}
+              onChange={(e) => setFolder(e.target.value)}
+              list="create-page-folder-options"
+              placeholder="例: Skills （入力すると新しいフォルダになります）"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-sm font-mono text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all placeholder:text-slate-400"
+            />
+            <datalist id="create-page-folder-options">
+              {folders.map((f) => (
+                <option key={f} value={f} />
+              ))}
+            </datalist>
+          </div>
+
+          <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 スラッグ (URL)
               </label>
-              <span className="text-[11px] text-slate-400 font-mono">
-                /sites/{siteSlug}/...
+              <span className="text-[11px] text-slate-400 font-mono truncate ml-2">
+                /sites/{siteSlug}/{folder.trim() ? `${folder.trim().replace(/^\/+|\/+$/g, '')}/` : ''}...
               </span>
             </div>
             <input

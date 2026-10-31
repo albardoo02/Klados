@@ -77,6 +77,13 @@ services:
       MINIO_USE_SSL: "false"
       ALLOW_ORIGINS: http://localhost:3000
       ENVIRONMENT: development
+      # GitHub リポジトリ同期 (docs/github-sync.md)
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+      GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
+      GITHUB_APP_CLIENT_SECRET: ${GITHUB_APP_CLIENT_SECRET:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_APP_WEBHOOK_SECRET: ${GITHUB_APP_WEBHOOK_SECRET:-}
     volumes:
       - media_data:/data/media
       - minio_data:/data/minio_data:ro
