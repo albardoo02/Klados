@@ -122,14 +122,13 @@ export default function LoginPage() {
   // 有効かつ設定済みのOAuthが存在するか判定
   const hasActiveOauth = Boolean(
     (authConfig?.enable_github_login && authMeta?.github_configured) ||
-    (authConfig?.enable_discord_login && authMeta?.discord_configured) ||
-    authConfig?.enable_google_login
+    (authConfig?.enable_discord_login && authMeta?.discord_configured)
   );
 
   // もしOAuthがすべて未設定・利用不可の場合、管理者ロックアウトを防ぐため自動的にメールログインを開放
   const isEmergencyUnlocked = Boolean(authConfig && !hasActiveOauth);
-  const enableEmail = (authConfig ? (authConfig.enable_email_login ?? true) : true) || isEmergencyUnlocked;
-  const allowEmailRegister = authConfig ? (authConfig.allow_email_registration ?? true) : true;
+  // 一般ユーザーはプロバイダログインのみ。パスワード入力欄は root 管理者用（ボタンで展開）
+  const enableEmail = isEmergencyUnlocked;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -353,15 +352,6 @@ export default function LoginPage() {
           </div>
         )}
 
-        {/* 新規登録への案内リンク (メールログイン＆登録許可時のみ表示) */}
-        {enableEmail && allowEmailRegister ? (
-          <p className="text-center text-sm text-slate-500 mt-4">
-            {t('auth.login.no_account')}{' '}
-            <Link href="/register" className="text-blue-500 hover:underline">
-              {t('auth.login.register_link')}
-            </Link>
-          </p>
-        ) : null}
       </div>
     </div>
   );

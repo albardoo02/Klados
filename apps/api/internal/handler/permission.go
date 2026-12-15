@@ -42,6 +42,12 @@ type SiteAccess struct {
 	Permissions model.SitePermissions
 }
 
+// IsSiteAdmin はサイトを root と同等に管理できるか。
+// オーナーだけでなく、後から管理者(admin)ロールを付与されたメンバーも同じ扱いにする。
+func (a *SiteAccess) IsSiteAdmin() bool {
+	return a != nil && (a.IsRoot || a.IsOwner || a.Role == model.RoleOwner || a.Role == model.RoleAdmin)
+}
+
 // HasAccess はサイトに何らかのロールを持つか
 func (a *SiteAccess) HasAccess() bool {
 	return a != nil && a.Role != ""
@@ -146,7 +152,7 @@ func ResolveSiteAccess(db *gorm.DB, site *model.Site, userID uuid.UUID) *SiteAcc
 		}
 	}
 
-	if access.Role == model.RoleOwner || access.IsRoot {
+	if access.IsSiteAdmin() {
 		access.Permissions = RolePermissions(model.RoleOwner, nil)
 	} else if access.Role != "" {
 		access.Permissions = RolePermissions(access.Role, nil)
@@ -228,12 +234,39 @@ func viewerHasSiteAccess(c *gin.Context, db *gorm.DB, siteRef string) bool {
 	return ResolveSiteAccess(db, site, uid).HasAccess()
 }
 
-// canViewPage は公開済みページなら誰でも、それ以外はサイトのメンバーのみ true を返す
+// siteAllowsPublicRead はサイトが一般公開されており、パスワード保護の場合は閲覧資格があるかを返す。
+// 非公開サイトやパスワード保護サイトの公開済みページが、ID 指定の API から漏れないようにする。
+func siteAllowsPublicRead(c *gin.Context, site *model.Site) bool {
+	return site != nil && site.IsPublic && hasSitePasswordAccess(c, site)
+}
+
+// canViewPage は公開サイトの公開済みページなら誰でも、それ以外はサイトのメンバーのみ true を返す
 func canViewPage(c *gin.Context, db *gorm.DB, page *model.Page) bool {
-	if page.Status == model.PageStatusPublished && page.DeletedAt == nil {
+	site, err := findSiteByRef(db, page.SiteID.String())
+	if err != nil {
+		return false
+	}
+	if page.Status == model.PageStatusPublished && page.DeletedAt == nil && siteAllowsPublicRead(c, site) {
 		return true
 	}
-	return viewerHasSiteAccess(c, db, page.SiteID.String())
+	uid := currentUserID(c)
+	return uid != uuid.Nil && ResolveSiteAccess(db, site, uid).HasAccess()
+}
+
+// resolveSiteReadScope はサイト単位の一覧・検索 API で、閲覧者が全ページ（メンバー）と
+// 公開済みページのみ（一般閲覧者）のどちらを見られるかを判定する。どちらも不可なら false。
+func resolveSiteReadScope(c *gin.Context, db *gorm.DB, siteRef string) (site *model.Site, isMember bool, ok bool) {
+	site, err := findSiteByRef(db, siteRef)
+	if err != nil {
+		return nil, false, false
+	}
+	if uid := currentUserID(c); uid != uuid.Nil && ResolveSiteAccess(db, site, uid).HasAccess() {
+		return site, true, true
+	}
+	if siteAllowsPublicRead(c, site) {
+		return site, false, true
+	}
+	return site, false, false
 }
 
 // viewableStatuses は公開ビューで閲覧者に見せてよいページステータスを返す。

@@ -169,9 +169,14 @@ func (h *PageHandler) List(c *gin.Context) {
 	if siteID == "" {
 		siteID = c.Param("siteId")
 	}
-	// 権限のない閲覧者には下書き・非公開ページを見せない
-	query := h.DB.Where("site_id = ? AND deleted_at IS NULL", siteID)
-	if !viewerHasSiteAccess(c, h.DB, siteID) {
+	// 権限のない閲覧者には下書き・非公開ページを見せず、非公開/パスワード保護サイトは一覧自体を拒否する
+	site, isMember, ok := resolveSiteReadScope(c, h.DB, siteID)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "site not found"})
+		return
+	}
+	query := h.DB.Where("site_id = ? AND deleted_at IS NULL", site.ID)
+	if !isMember {
 		query = query.Where("status = ?", model.PageStatusPublished)
 	}
 	pages := make([]model.Page, 0)
@@ -183,9 +188,7 @@ func (h *PageHandler) List(c *gin.Context) {
 		PopulatePageCategories(&pages[i])
 	}
 	PopulatePageAuthors(h.DB, pages)
-	if siteUUID, err := uuid.Parse(siteID); err == nil {
-		h.GitHub.MarkEditable(siteUUID, pages)
-	}
+	h.GitHub.MarkEditable(site.ID, pages)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": pages})
 }
 
@@ -224,11 +227,29 @@ func (h *PageHandler) Create(c *gin.Context) {
 		return
 	}
 
+	if req.ParentID != nil {
+		if *req.ParentID == uuid.Nil {
+			req.ParentID = nil
+		} else {
+			var parentCount int64
+			h.DB.Model(&model.Page{}).Where("id = ? AND site_id = ? AND deleted_at IS NULL", *req.ParentID, sUID).Count(&parentCount)
+			if parentCount == 0 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "親ページが見つかりません"})
+				return
+			}
+		}
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "タイトルを入力してください"})
+		return
+	}
+
 	page := &model.Page{
 		SiteID:   sUID,
 		ParentID: req.ParentID,
 		Slug:     slug,
-		Title:    strings.TrimSpace(req.Title),
+		Title:    title,
 		Content:  req.Content,
 		Status:   model.PageStatusDraft,
 	}
@@ -302,6 +323,10 @@ func (h *PageHandler) Update(c *gin.Context) {
 		return
 	}
 
+	if req.Status != "" && !isEditableStatus(req.Status) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "不正なステータスです"})
+		return
+	}
 	if req.Status != "" && req.Status != page.Status {
 		if !access.Can(PermPublishPages) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "ページの公開ステータスを変更する権限がありません"})
@@ -314,16 +339,11 @@ func (h *PageHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// コンテンツに変更がある場合のみ新しいバージョンとして履歴を保存
+	// コンテンツに変更がある場合のみ、変更前の内容を新しいバージョンとして履歴に保存する
+	var previousContent *string
 	if req.Content != nil && *req.Content != page.Content {
-		var maxVer struct{ Max int }
-		h.DB.Model(&model.PageVersion{}).Select("COALESCE(MAX(version), 0) as max").Where("page_id = ?", page.ID).Scan(&maxVer)
-		h.DB.Create(&model.PageVersion{
-			PageID:  page.ID,
-			UserID:  userID,
-			Content: page.Content,
-			Version: maxVer.Max + 1,
-		})
+		prev := page.Content
+		previousContent = &prev
 		page.Content = *req.Content
 	}
 
@@ -369,7 +389,17 @@ func (h *PageHandler) Update(c *gin.Context) {
 		}
 	}
 
-	h.DB.Save(&page)
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if previousContent != nil {
+			if err := createPageVersion(tx, page.ID, userID, *previousContent); err != nil {
+				return err
+			}
+		}
+		return tx.Save(&page).Error
+	}); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "ページの保存に失敗しました"})
+		return
+	}
 	_ = SyncPageCategories(h.DB, &page)
 	tmp := []model.Page{page}
 	PopulatePageAuthors(h.DB, tmp)
@@ -378,10 +408,38 @@ func (h *PageHandler) Update(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": page})
 }
 
+// isEditableStatus は API から設定できるページステータスかを返す（trashed は削除 API 専用）
+func isEditableStatus(status model.PageStatus) bool {
+	switch status {
+	case model.PageStatusDraft, model.PageStatusPublished, model.PageStatusPrivate:
+		return true
+	}
+	return false
+}
+
+// createPageVersion は次のバージョン番号で履歴を追加する。呼び出し側のトランザクション内で使う。
+func createPageVersion(tx *gorm.DB, pageID, userID uuid.UUID, content string) error {
+	var maxVer struct{ Max int }
+	if err := tx.Model(&model.PageVersion{}).Select("COALESCE(MAX(version), 0) as max").Where("page_id = ?", pageID).Scan(&maxVer).Error; err != nil {
+		return err
+	}
+	return tx.Create(&model.PageVersion{
+		PageID:  pageID,
+		UserID:  userID,
+		Content: content,
+		Version: maxVer.Max + 1,
+	}).Error
+}
+
 func (h *PageHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
-	page, access, ok := requirePagePerm(c, h.DB, id, PermEditPages, false)
+	page, access, ok := requirePagePerm(c, h.DB, id, PermView, false)
 	if !ok {
+		return
+	}
+	// PermDeletePages または PermEditPages を持つメンバーにソフトデリートを許可する
+	if !access.Can(PermDeletePages) && !access.Can(PermEditPages) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "ページを削除する権限がありません"})
 		return
 	}
 	if isGitHubManaged(page) {
@@ -391,13 +449,6 @@ func (h *PageHandler) Delete(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, gin.H{"success": true})
 		return
-	}
-	if page.Site.ID == uuid.Nil {
-		// PermDeletePages または PermEditPages を持つメンバーにソフトデリート許可
-		if !access.Can(PermDeletePages) && !access.Can(PermEditPages) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "ページを削除する権限がありません"})
-			return
-		}
 	}
 	now := time.Now()
 	result := h.DB.Model(&model.Page{}).Where("id = ?", id).Updates(map[string]interface{}{
@@ -606,11 +657,28 @@ func (h *PageHandler) ListTrash(c *gin.Context) {
 // Restore restores a soft-deleted page (POST /v1/pages/:id/restore)
 func (h *PageHandler) Restore(c *gin.Context) {
 	id := c.Param("id")
-	pagePtr, _, ok := requirePagePerm(c, h.DB, id, PermEditPages, true)
+	pagePtr, access, ok := requirePagePerm(c, h.DB, id, PermView, true)
 	if !ok {
 		return
 	}
+	if !access.Can(PermDeletePages) && !access.Can(PermEditPages) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "ページを復元する権限がありません"})
+		return
+	}
 	page := *pagePtr
+	if page.DeletedAt == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "このページはゴミ箱にありません"})
+		return
+	}
+	// 削除後に同じスラッグのページが作られていると、復元で重複スラッグが生じる
+	var dupCount int64
+	h.DB.Model(&model.Page{}).
+		Where("site_id = ? AND LOWER(slug) = LOWER(?) AND id != ? AND deleted_at IS NULL", page.SiteID, page.Slug, page.ID).
+		Count(&dupCount)
+	if dupCount > 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "同じスラッグのページが既に存在するため復元できません。先に既存ページのスラッグを変更してください"})
+		return
+	}
 	if isGitHubManaged(&page) {
 		if err := h.GitHub.CommitPageRestore(c.Request.Context(), &page, currentUserID(c)); err != nil {
 			respondCommitError(c, err)
@@ -676,26 +744,18 @@ func (h *PageHandler) Revert(c *gin.Context) {
 		return
 	}
 
-	// 現在の内容を新しいバージョンレコードとして保存
-	var maxVer struct{ Max int }
-	h.DB.Model(&model.PageVersion{}).Select("COALESCE(MAX(version), 0) as max").Where("page_id = ?", page.ID).Scan(&maxVer)
-	newVersion := model.PageVersion{
-		PageID:  page.ID,
-		UserID:  userID,
-		Content: page.Content,
-		Version: maxVer.Max + 1,
-	}
-	if err := h.DB.Create(&newVersion).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// 指定バージョンの内容にロールバック
+	// 現在の内容を新しいバージョンとして保存し、指定バージョンの内容にロールバックする
+	currentContent := page.Content
 	page.Content = targetVersion.Content
 	if userID != uuid.Nil {
 		page.UpdatedByID = &userID
 	}
-	if err := h.DB.Save(&page).Error; err != nil {
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := createPageVersion(tx, page.ID, userID, currentContent); err != nil {
+			return err
+		}
+		return tx.Save(&page).Error
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -825,15 +885,26 @@ func (h *PageHandler) Search(c *gin.Context) {
 		return
 	}
 
+	if utf8.RuneCountInString(q) > 200 {
+		q = string([]rune(q)[:200])
+	}
+
+	site, isMember, ok := resolveSiteReadScope(c, h.DB, siteID)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "site not found"})
+		return
+	}
+
 	var pages []model.Page
 	likeEscaper := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 	pattern := "%" + likeEscaper.Replace(strings.ToLower(q)) + "%"
 	query := h.DB.Where("site_id = ? AND deleted_at IS NULL AND (LOWER(title) LIKE ? OR LOWER(content) LIKE ?)",
-		siteID, pattern, pattern)
-	if !viewerHasSiteAccess(c, h.DB, siteID) {
+		site.ID, pattern, pattern)
+	if !isMember {
 		query = query.Where("status = ?", model.PageStatusPublished)
 	}
-	if err := query.Order("updated_at desc").Find(&pages).Error; err != nil {
+	// 本文を丸ごと読み込むため、巨大サイトでもメモリを使い切らないよう件数を制限する
+	if err := query.Order("updated_at desc").Limit(100).Find(&pages).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -953,6 +1024,16 @@ func (h *PageHandler) MoveFolder(c *gin.Context) {
 	if len(newSlugs) == 0 {
 		c.JSON(http.StatusNotFound, gin.H{"error": "フォルダが見つかりません"})
 		return
+	}
+	// 移動するページ同士の移動先が衝突しないか（例: "a" と "a/a" をルートへ移すと両方 "a" になる）
+	seenTargets := make(map[string]bool, len(newSlugs))
+	for _, next := range newSlugs {
+		key := strings.ToLower(next)
+		if seenTargets[key] {
+			c.JSON(http.StatusConflict, gin.H{"error": "移動後に同じ名前のページが重複します: " + next})
+			return
+		}
+		seenTargets[key] = true
 	}
 	for i := range all {
 		if _, moving := newSlugs[all[i].ID]; moving {

@@ -1815,6 +1815,20 @@ export default function PageEditPage() {
       }
     }
 
+    // 共同編集サーバーは認証必須。ブラウザは HttpOnly のログイン Cookie を接続時に自動で送る
+    const presencePayload = () =>
+      JSON.stringify({
+        type: 'presence',
+        page_id: id,
+        sender_id: myClientId,
+        user: {
+          id: myClientId,
+          name: currentUser.name,
+          avatar: currentUser.avatar,
+          color: myColor,
+        },
+      });
+
     let ws: WebSocket | null = null;
     try {
       ws = new WebSocket(wsUrl);
@@ -1822,24 +1836,19 @@ export default function PageEditPage() {
 
       ws.onopen = () => {
         setIsWsConnected(true);
-        ws?.send(
-          JSON.stringify({
-            type: 'join',
-            page_id: id,
-            sender_id: myClientId,
-            user: {
-              id: myClientId,
-              name: currentUser.name,
-              color: myColor,
-            },
-          })
-        );
+        ws?.send(presencePayload());
       };
 
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
           if (msg.sender_id === myClientId) return;
+
+          // 新しい編集者が入室したら、自分の存在を知らせる（相手の一覧に表示されるように）
+          if (msg.type === 'join' && !msg.user) {
+            if (ws?.readyState === WebSocket.OPEN) ws.send(presencePayload());
+            return;
+          }
 
           if (msg.type === 'doc_change' || msg.type === 'content_update') {
             const newContent = msg.content;
@@ -1856,7 +1865,7 @@ export default function PageEditPage() {
               });
               setPreview(newContent);
             }
-          } else if (msg.type === 'presence' || msg.type === 'collaborator_joined') {
+          } else if (msg.type === 'presence' || msg.type === 'collaborator_joined' || msg.type === 'join') {
             if (msg.user) {
               setCollaborators((prev) => {
                 const filtered = prev.filter((c) => c.id !== msg.user.id);
@@ -1881,8 +1890,11 @@ export default function PageEditPage() {
       setIsWsConnected(false);
     }
 
-    // 定期的なPresenceハートビート
+    // 定期的なPresenceハートビート（同一ブラウザのタブと、WebSocket 越しの他ユーザーの両方へ）
     const presenceTimer = setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(presencePayload());
+      }
       bc.postMessage({
         type: 'presence',
         sender: myClientId,

@@ -132,11 +132,12 @@ export default function SiteMembersPage() {
   });
 
   // 現在のユーザーのロール・権限を特定 (Root管理者 / オーナー / サイト管理者 / 個別権限)
-  const isRoot = Boolean(currentUser?.is_root || currentUser?.username?.toLowerCase() === 'admin');
+  const isRoot = Boolean(currentUser?.is_root);
   const currentMemberRecord = members.find((m) => m.user_id === currentUser?.id);
   const memberRole = currentMemberRecord?.role?.toLowerCase();
   const siteRole = site?.role?.toLowerCase();
   const isOwner = isRoot || Boolean(site?.is_owner) || (Boolean(currentUser?.id) && site?.user_id === currentUser?.id);
+  // 後から管理者(admin)ロールを付与されたメンバーも root / オーナーと同じ扱い
   const isAdmin = isRoot || isOwner || memberRole === 'admin' || memberRole === 'owner' || siteRole === 'admin' || siteRole === 'owner';
   const canInvite =
     isRoot ||
@@ -421,9 +422,8 @@ export default function SiteMembersPage() {
           {members.map((member) => {
             const isMe = member.user_id === currentUser?.id;
             const isMemberOwner = Boolean(member.is_owner || member.user_id === site?.user_id);
-            const targetMemberRole = member.role?.toLowerCase();
             const canModifyThisMember =
-              !isMemberOwner && (isRoot || isOwner || (isAdmin && targetMemberRole !== 'admin'));
+              !isMemberOwner && isAdmin;
 
             return (
               <div

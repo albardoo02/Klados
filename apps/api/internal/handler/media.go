@@ -245,9 +245,12 @@ func (h *MediaHandler) Upload(c *gin.Context) {
 }
 
 func (h *MediaHandler) List(c *gin.Context) {
-	siteID := c.Query("site_id")
-	var files []model.MediaFile
-	h.DB.Where("site_id = ?", siteID).Order("created_at desc").Find(&files)
+	site, _, ok := requireSitePerm(c, h.DB, c.Query("site_id"), PermView)
+	if !ok {
+		return
+	}
+	files := make([]model.MediaFile, 0)
+	h.DB.Where("site_id = ?", site.ID).Order("created_at desc").Find(&files)
 
 	for i := range files {
 		// 内部MinIOホスト名や旧URLを救済し、常に外部から到達可能な /v1/public/media/:id を返却
@@ -660,29 +663,16 @@ func (h *MediaHandler) Export(c *gin.Context) {
 		siteID = c.Param("id")
 	}
 
-	var sUID uuid.UUID
-	var siteSlug string
-	if siteID != "" {
-		if parsed, err := uuid.Parse(siteID); err == nil {
-			sUID = parsed
-			var s model.Site
-			if err2 := h.DB.Where("id = ?", sUID).First(&s).Error; err2 == nil {
-				siteSlug = s.Slug
-			}
-		} else {
-			var s model.Site
-			if err2 := h.DB.Where("slug = ? OR custom_domain = ?", siteID, siteID).First(&s).Error; err2 == nil {
-				sUID = s.ID
-				siteSlug = s.Slug
-			}
-		}
+	// 以前は認可がなく、site_id を省略すると全サイトのメディアを誰でもダウンロードできた
+	site, _, ok := requireSitePerm(c, h.DB, siteID, PermView)
+	if !ok {
+		return
 	}
+	sUID := site.ID
+	siteSlug := site.Slug
 
 	var files []model.MediaFile
-	query := h.DB.Model(&model.MediaFile{})
-	if sUID != uuid.Nil {
-		query = query.Where("site_id = ?", sUID)
-	}
+	query := h.DB.Model(&model.MediaFile{}).Where("site_id = ?", sUID)
 
 	if err := query.Order("created_at asc").Find(&files).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "メディア一覧の取得に失敗しました"})
@@ -790,7 +780,8 @@ func (h *MediaHandler) Import(c *gin.Context) {
 			rc, oErr := zf.Open()
 			if oErr == nil {
 				var items []MediaManifestItem
-				if decErr := json.NewDecoder(rc).Decode(&items); decErr == nil {
+				// manifest.json 自体が ZIP 爆弾にならないよう読み込みサイズを制限する
+				if decErr := json.NewDecoder(io.LimitReader(rc, 5*1024*1024)).Decode(&items); decErr == nil {
 					for _, item := range items {
 						if item.Filename != "" {
 							manifestMap[item.Filename] = item
@@ -954,7 +945,6 @@ func (h *MediaHandler) Import(c *gin.Context) {
 		"message":        fmt.Sprintf("%d 件のメディアファイルをインポートしました（スキップ: %d 件）", importedCount, skippedCount),
 	})
 }
-
 
 var safeServeTypes = map[string]bool{
 	"image/jpeg":      true,

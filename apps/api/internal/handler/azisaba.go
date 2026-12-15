@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/klados/api/internal/middleware"
 	"github.com/klados/api/internal/model"
 )
 
@@ -388,9 +389,8 @@ func (h *AuthHandler) AzisabaAuth(c *gin.Context) {
 
 	// Check if user is already logged in via Klados JWT
 	var currentUser *model.User
-	authHeader := c.GetHeader("Authorization")
-	if strings.HasPrefix(authHeader, "Bearer ") {
-		rawToken := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+	{
+		rawToken := strings.TrimSpace(middleware.ExtractToken(c))
 		if rawToken != "" {
 			tok, err := jwt.Parse(rawToken, func(t *jwt.Token) (interface{}, error) {
 				return []byte(h.JWTSecret), nil
@@ -657,6 +657,7 @@ func (h *AuthHandler) AzisabaAuth(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "トークン生成に失敗しました"})
 		return
 	}
+	h.setSessionCookie(c, token, 30*24*time.Hour, true)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

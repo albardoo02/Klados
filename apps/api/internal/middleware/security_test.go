@@ -83,3 +83,37 @@ func TestRateLimiter(t *testing.T) {
 		t.Fatalf("6th request expected 429, got %d", w.Code)
 	}
 }
+
+func TestExtractTokenPrefersHeaderThenSessionCookie(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	newCtx := func() *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+		return c
+	}
+	c := newCtx()
+	c.Request.AddCookie(&http.Cookie{Name: LegacyTokenCookieName, Value: "legacy"})
+	c.Request.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "session"})
+	if got := ExtractToken(c); got != "session" {
+		t.Fatalf("session cookie should win over legacy cookie, got %q", got)
+	}
+	c.Request.Header.Set("Authorization", "Bearer header")
+	if got := ExtractToken(c); got != "header" {
+		t.Fatalf("Authorization header should win, got %q", got)
+	}
+}
+
+func TestUploadBodyLimits(t *testing.T) {
+	if bodyLimitFor("/v1/sites/abc/pages", 100) != 100 {
+		t.Fatal("site endpoints must use the default JSON limit")
+	}
+	if bodyLimitFor("/v1/media/upload", 100) != maxMediaUploadBody {
+		t.Fatal("media upload limit not applied")
+	}
+	if bodyLimitFor("/v1/sites/abc/media/import", 100) != maxMediaImportBody {
+		t.Fatal("media import limit not applied")
+	}
+	if bodyLimitFor("/v1/webhooks/github", 100) != 0 {
+		t.Fatal("webhook is limited by its handler")
+	}
+}

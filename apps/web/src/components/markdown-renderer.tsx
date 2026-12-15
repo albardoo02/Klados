@@ -557,7 +557,8 @@ function parseRawHtmlToHast(val: string): any[] {
   let remaining = val;
 
   // タグまたはコメントにマッチ
-  const tagTokenRegex = /<!--[\s\S]*?-->|<(\/)?([a-zA-Z0-9]+)((?:\s+[^>]*)?)(\/?)>/;
+  // タグ名は英字始まりのみ（"<3>" などを要素にすると React が不正なタグ名で描画ごと失敗する）
+  const tagTokenRegex = /<!--[\s\S]*?-->|<(\/)?([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^>]*)?)(\/?)>/;
 
   while (remaining.length > 0) {
     const match = tagTokenRegex.exec(remaining);
@@ -589,7 +590,7 @@ function parseRawHtmlToHast(val: string): any[] {
     const attrString = match[3] || '';
 
     // セキュリティ上の危険なタグは除外
-    if (['script', 'iframe', 'object', 'embed', 'style'].includes(rawTagName)) {
+    if (BLOCKED_TAGS.has(rawTagName)) {
       continue;
     }
 
@@ -656,7 +657,14 @@ function parseRawHtmlToHast(val: string): any[] {
 }
 
 const VOID_TAGS = new Set(['br', 'hr', 'img', 'wbr']);
-const BLOCKED_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'style']);
+// ページ本文の raw HTML から生成しない要素。スクリプト実行だけでなく、<base> による相対 URL の
+// 乗っ取り（API リクエストと認証ヘッダーの送信先変更）、<link>/<meta> による外部読み込み・リダイレクト、
+// フォーム部品を使ったフィッシングも防ぐ
+const BLOCKED_TAGS = new Set([
+  'script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'style',
+  'base', 'link', 'meta', 'title', 'head', 'html', 'body', 'noscript', 'template', 'portal',
+  'form', 'input', 'button', 'textarea', 'select', 'option', 'svg', 'math',
+]);
 const SELF_MANAGED_TAGS = new Set(['details', 'summary', 'center']);
 
 function pairRawTag(

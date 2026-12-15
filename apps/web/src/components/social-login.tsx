@@ -33,7 +33,9 @@ export function SocialLogin({ mode = 'login', onError, config: initialConfig, sh
   }, [initialConfig]);
 
   const enableDemo = config ? (config.enable_demo_login ?? true) : true;
-  const enableGoogle = config ? (config.enable_google_login ?? true) : true;
+  // Google は実際の OAuth 連携が未実装（開発用の簡易ログインのみ）のため、本番ビルドでは表示しない
+  const enableGoogle =
+    process.env.NODE_ENV !== 'production' && (config ? (config.enable_google_login ?? true) : true);
   const enableGithub = config ? (config.enable_github_login ?? true) : true;
   const enableDiscord = config ? (config.enable_discord_login ?? true) : true;
   const enableEmail = config ? (config.enable_email_login ?? true) : true;

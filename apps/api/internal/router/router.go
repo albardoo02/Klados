@@ -27,17 +27,24 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 	}
 
 	r := gin.New()
+	// クライアント IP（レート制限のキー）の決め方。
+	// gin の既定は「全ての接続元をプロキシとして信頼」で、X-Forwarded-For / X-Real-IP を偽装すれば
+	// レート制限を回避できた。未設定時は同一ホスト・プライベートネットワーク（Next.js やリバースプロキシ）
+	// のみを信頼し、X-Forwarded-For を右から辿って最初の信頼できない IP を利用者とみなす。
+	proxies := []string{"127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}
 	if cfg.TrustedProxies != "" {
-		var proxies []string
+		proxies = nil
 		for _, p := range strings.Split(cfg.TrustedProxies, ",") {
 			if p = strings.TrimSpace(p); p != "" {
 				proxies = append(proxies, p)
 			}
 		}
-		if err := r.SetTrustedProxies(proxies); err != nil {
-			log.Printf("[Security] invalid TRUSTED_PROXIES: %v", err)
-		}
 	}
+	if err := r.SetTrustedProxies(proxies); err != nil {
+		log.Printf("[Security] invalid TRUSTED_PROXIES: %v", err)
+	}
+	// X-Real-IP は途中のプロキシが上書きしないため、クライアントが自由に偽装できる
+	r.RemoteIPHeaders = []string{"X-Forwarded-For"}
 	r.Use(gin.Logger())
 	r.Use(gin.Recovery())
 
@@ -48,31 +55,35 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 	// Global General Rate Limiting (600 requests/min, burst 150 per IP)
 	r.Use(middleware.RateLimit(600, 150))
 
+	// サイト閲覧トークンの署名鍵をシークレットから導出する
+	handler.SetSiteAccessSecret(cfg.JWTSecret)
+
 	// CORS
 	origins := strings.Split(cfg.AllowOrigins, ",")
+	allowOrigin := func(origin string) bool {
+		// 設定されたオリジンを検証
+		for _, o := range origins {
+			trimmed := strings.TrimSpace(o)
+			if trimmed == "*" || trimmed == origin {
+				return true
+			}
+		}
+		// ローカルおよび正規ドメイン、Cloudflare Tunnel等のアクセスを安全に検証
+		lower := strings.ToLower(origin)
+		if lower == "https://klados.app" || strings.HasSuffix(lower, ".klados.app") {
+			return true
+		}
+		// 誰でも作成できるトンネルやローカルアドレスは、資格情報付きCORSのため本番では許可しない
+		if cfg.Environment != "production" &&
+			(strings.HasSuffix(lower, ".trycloudflare.com") ||
+				strings.HasPrefix(lower, "http://localhost:") || lower == "http://localhost" ||
+				strings.HasPrefix(lower, "http://127.0.0.1:") || lower == "http://127.0.0.1") {
+			return true
+		}
+		return false
+	}
 	r.Use(cors.New(cors.Config{
-		AllowOriginFunc: func(origin string) bool {
-			// 設定されたオリジンを検証
-			for _, o := range origins {
-				trimmed := strings.TrimSpace(o)
-				if trimmed == "*" || trimmed == origin {
-					return true
-				}
-			}
-			// ローカルおよび正規ドメイン、Cloudflare Tunnel等のアクセスを安全に検証
-			lower := strings.ToLower(origin)
-			if lower == "https://klados.app" || strings.HasSuffix(lower, ".klados.app") {
-				return true
-			}
-			// 誰でも作成できるトンネルやローカルアドレスは、資格情報付きCORSのため本番では許可しない
-			if cfg.Environment != "production" &&
-				(strings.HasSuffix(lower, ".trycloudflare.com") ||
-					strings.HasPrefix(lower, "http://localhost:") || lower == "http://localhost" ||
-					strings.HasPrefix(lower, "http://127.0.0.1:") || lower == "http://127.0.0.1") {
-				return true
-			}
-			return false
-		},
+		AllowOriginFunc:  allowOrigin,
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "Accept", "X-Requested-With", "X-API-Key"},
 		ExposeHeaders:    []string{"Content-Length", "Retry-After"},
@@ -174,7 +185,7 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 	// WebSocket Hub
 	wsHub := handler.NewWSHub()
 	go wsHub.Run()
-	wsH := handler.NewWSHandler(wsHub)
+	wsH := handler.NewWSHandler(wsHub, db, cfg.JWTSecret, allowOrigin)
 
 	api := r.Group("/v1")
 
@@ -229,8 +240,9 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 	auth := api.Group("/auth")
 	auth.Use(authLimiter)
 	{
-		auth.POST("/register", authH.Register)
+		auth.POST("/register", authH.Register) // 廃止（410 を返す）
 		auth.POST("/login", authH.Login)
+		auth.POST("/logout", authH.Logout)
 		auth.POST("/demo-login", authH.DemoLogin)
 		auth.POST("/google", authH.GoogleLogin)
 		auth.POST("/github", authH.GitHubLogin)
@@ -240,8 +252,6 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 		auth.POST("/oauth/callback", authH.OAuthCallback)
 		auth.POST("/oauth/relay-exchange", authH.RelayExchange)
 		auth.GET("/config", authH.GetAuthConfig)
-		auth.POST("/verify-email", authH.VerifyEmail)
-		auth.POST("/resend-verification", authH.ResendVerification)
 	}
 
 	// システム設定 (Public)
@@ -259,7 +269,6 @@ func New(cfg *config.Config, db *gorm.DB) *gin.Engine {
 		protected.PATCH("/auth/password", authLimiter, authH.ChangePassword)
 		protected.POST("/auth/avatar", mediaH.UploadAvatar)
 		protected.PUT("/auth/config", authH.UpdateAuthConfig)
-		protected.POST("/auth/quick-verify", authH.QuickVerify)
 		protected.GET("/auth/routing-rules", authH.ListRoutingRules)
 		protected.POST("/auth/routing-rules", authH.CreateRoutingRule)
 		protected.PUT("/auth/routing-rules/:id", authH.UpdateRoutingRule)

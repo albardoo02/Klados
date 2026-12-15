@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -31,6 +32,50 @@ func (h *MemberHandler) checkPermission(siteID uuid.UUID, userID uuid.UUID, requ
 		return false, "", nil
 	}
 	return access.Can(SitePerm(requiredPerm)), access.Role, nil
+}
+
+// canGrantRole は付与しようとしているロールが妥当で、付与者の権限を超えないかを検証する。
+// 以前はロール文字列を検証しておらず、招待権限だけを持つメンバーが "owner" や "admin" を付与して
+// 自分（や他人）を昇格させることができた。
+func (h *MemberHandler) canGrantRole(c *gin.Context, siteID, granterID uuid.UUID, granterRole, role model.SiteRole, custom *model.SitePermissions) bool {
+	switch role {
+	case model.RoleAdmin, model.RoleEditor, model.RoleViewer, model.RoleCustom:
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "指定できるロールは admin / editor / viewer / custom です"})
+		return false
+	}
+	if granterRole == model.RoleOwner || granterRole == model.RoleAdmin {
+		return true
+	}
+	if role == model.RoleAdmin {
+		c.JSON(http.StatusForbidden, gin.H{"error": "管理者ロールを付与できるのはオーナーと管理者のみです"})
+		return false
+	}
+
+	var granted model.SitePermissions
+	if role == model.RoleCustom {
+		if custom != nil {
+			granted = *custom
+		}
+	} else {
+		granted = RolePermissions(role, nil)
+	}
+	var site model.Site
+	if err := h.DB.Where("id = ?", siteID).First(&site).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "サイトが見つかりません"})
+		return false
+	}
+	own := ResolveSiteAccess(h.DB, &site, granterID).Permissions
+	if (granted.CanEditPages && !own.CanEditPages) ||
+		(granted.CanPublishPages && !own.CanPublishPages) ||
+		(granted.CanDeletePages && !own.CanDeletePages) ||
+		(granted.CanManageSettings && !own.CanManageSettings) ||
+		(granted.CanInviteMembers && !own.CanInviteMembers) ||
+		(granted.CanManageMedia && !own.CanManageMedia) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "自分が持っていない権限を他のメンバーに付与することはできません"})
+		return false
+	}
+	return true
 }
 
 // メンバー一覧取得 (オーナー＋招待メンバー)
@@ -132,7 +177,7 @@ func (h *MemberHandler) Add(c *gin.Context) {
 	userID, _ := uuid.Parse(userIDStr)
 
 	// 招待権限チェック（オーナー、管理者、または can_invite_members 権限保有者）
-	hasPerm, _, err := h.checkPermission(siteID, userID, "can_invite_members")
+	hasPerm, inviterRole, err := h.checkPermission(siteID, userID, "can_invite_members")
 	if err != nil || !hasPerm {
 		c.JSON(http.StatusForbidden, gin.H{"error": "メンバーを招待・追加する権限がありません"})
 		return
@@ -143,10 +188,14 @@ func (h *MemberHandler) Add(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "入力内容が正しくありません"})
 		return
 	}
+	if !h.canGrantRole(c, siteID, userID, inviterRole, req.Role, req.Permissions) {
+		return
+	}
 
 	// 対象ユーザーを検索 (email または username)
+	identifier := strings.TrimSpace(req.Identifier)
 	var targetUser model.User
-	if err := h.DB.Where("email = ? OR username = ?", req.Identifier, req.Identifier).First(&targetUser).Error; err != nil {
+	if err := h.DB.Where("LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?)", identifier, identifier).First(&targetUser).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "指定されたユーザー（メールアドレスまたはユーザー名）が見つかりません"})
 		return
 	}
@@ -272,6 +321,9 @@ func (h *MemberHandler) Update(c *gin.Context) {
 	}
 
 	if req.Role != "" {
+		if !h.canGrantRole(c, siteID, userID, role, req.Role, req.Permissions) {
+			return
+		}
 		member.Role = req.Role
 	}
 

@@ -283,13 +283,14 @@ func TestSiteExportZIPPackaging(t *testing.T) {
 	}
 }
 
-// TestWebSocketCollaborativeEditing tests real websocket connection, joining room, and broadcasting edits & cursors
-func TestWebSocketCollaborativeEditing(t *testing.T) {
+// TestWebSocketRequiresAuthentication verifies anonymous clients can no longer join edit rooms.
+// The authenticated collaboration flow is covered by TestWebSocketCollaborationFlow (needs TEST_DATABASE_URL).
+func TestWebSocketRequiresAuthentication(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	hub := handler.NewWSHub()
 	go hub.Run()
-	wsHandler := handler.NewWSHandler(hub)
+	wsHandler := handler.NewWSHandler(hub, nil, "secret", nil)
 
 	r := gin.New()
 	r.GET("/v1/ws/pages/:id", wsHandler.HandlePageWS)
@@ -297,77 +298,19 @@ func TestWebSocketCollaborativeEditing(t *testing.T) {
 	server := httptest.NewServer(r)
 	defer server.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/ws/pages/page-xyz"
-
-	// Connect Client 1 (Alice)
-	url1 := wsURL + "?user_id=user-alice&user_name=Alice"
-	c1, _, err := websocket.DefaultDialer.Dial(url1, nil)
-	if err != nil {
-		t.Fatalf("failed to connect client 1: %v", err)
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/ws/pages/" + uuid.New().String() + "?user_id=user-alice&user_name=Alice"
+	c, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err == nil {
+		c.Close()
+		t.Fatal("anonymous websocket connection must be rejected")
 	}
-	defer c1.Close()
-
-	// Alice receives self join event
-	var join1 handler.WSMessage
-	_ = c1.ReadJSON(&join1)
-	if join1.Type != "join" || join1.UserName != "Alice" {
-		t.Fatalf("expected join event for Alice, got: %+v", join1)
+	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for anonymous websocket, got %+v", resp)
 	}
 
-	// Connect Client 2 (Bob)
-	url2 := wsURL + "?user_id=user-bob&user_name=Bob"
-	c2, _, err := websocket.DefaultDialer.Dial(url2, nil)
-	if err != nil {
-		t.Fatalf("failed to connect client 2: %v", err)
-	}
-	defer c2.Close()
-
-	// Bob receives self join event
-	var joinBobSelf handler.WSMessage
-	_ = c2.ReadJSON(&joinBobSelf)
-
-	// Alice receives Bob's join event
-	var join2 handler.WSMessage
-	_ = c1.ReadJSON(&join2)
-	if join2.Type != "join" || join2.UserName != "Bob" {
-		t.Fatalf("expected Alice to receive Bob's join event, got: %+v", join2)
-	}
-
-	// 1. Test Edit broadcast: Alice sends edit -> Bob receives it
-	editMsg := handler.WSMessage{
-		Type:    "edit",
-		Content: "# Updated title from Alice",
-		Version: 2,
-	}
-	if err := c1.WriteJSON(editMsg); err != nil {
-		t.Fatalf("failed to send edit message: %v", err)
-	}
-
-	var receivedEdit handler.WSMessage
-	_ = c2.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if err := c2.ReadJSON(&receivedEdit); err != nil {
-		t.Fatalf("Bob failed to receive edit broadcast: %v", err)
-	}
-	if receivedEdit.Type != "edit" || receivedEdit.Content != "# Updated title from Alice" || receivedEdit.UserName != "Alice" {
-		t.Fatalf("Bob received unexpected edit message: %+v", receivedEdit)
-	}
-
-	// 2. Test Cursor broadcast: Bob moves cursor -> Alice receives it
-	cursorMsg := handler.WSMessage{
-		Type:   "cursor",
-		Cursor: map[string]interface{}{"line": 10.0, "ch": 5.0},
-	}
-	if err := c2.WriteJSON(cursorMsg); err != nil {
-		t.Fatalf("failed to send cursor message: %v", err)
-	}
-
-	var receivedCursor handler.WSMessage
-	_ = c1.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if err := c1.ReadJSON(&receivedCursor); err != nil {
-		t.Fatalf("Alice failed to receive cursor broadcast: %v", err)
-	}
-	if receivedCursor.Type != "cursor" || receivedCursor.UserName != "Bob" {
-		t.Fatalf("Alice received unexpected cursor message: %+v", receivedCursor)
+	badID := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/ws/pages/page-xyz"
+	if _, resp, err := websocket.DefaultDialer.Dial(badID, nil); err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid page id, got %+v", resp)
 	}
 }
 
