@@ -245,8 +245,7 @@ export function MediaLibraryModal({
     }
   };
 
-  if (!isOpen) return null;
-
+  // フックはすべて早期 return より前で呼ぶ（モーダルを開いた瞬間にフックの数が変わると React がクラッシュする）
   const filteredItems = (mediaItems || []).filter((item) => {
     const q = searchQuery.toLowerCase();
     return (
@@ -277,6 +276,8 @@ export function MediaLibraryModal({
     observer.observe(target);
     return () => observer.disconnect();
   }, [isOpen, visibleCount, filteredItems.length]);
+
+  if (!isOpen) return null;
 
   // 現在選択中アイテムに対する生成記法文字列
   const selectedRef = selectedItem
