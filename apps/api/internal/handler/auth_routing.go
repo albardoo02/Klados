@@ -98,6 +98,54 @@ func (h *AuthHandler) getOrCreateAuthConfig() *model.AuthConfig {
 	return &cfg
 }
 
+// redactAuthConfig は OAuth クライアントシークレットを取り除いた設定を返す。
+// GET /v1/auth/config は未ログインでも呼べるため、シークレットを含めると誰でも盗めてしまう。
+func redactAuthConfig(cfg model.AuthConfig) model.AuthConfig {
+	cfg.GithubClientSecret = ""
+	cfg.DiscordClientSecret = ""
+	return cfg
+}
+
+// redactSecretKeys は設定マップから *_secret のキーを取り除いたコピーを返し、
+// 設定済みかどうかだけを *_secret_set で示す。
+func redactSecretKeys(m map[string]interface{}) map[string]interface{} {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]interface{}, len(m))
+	for k, v := range m {
+		if strings.HasSuffix(k, "_secret") {
+			if str, ok := v.(string); ok && str != "" {
+				out[k+"_set"] = true
+			}
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// RedactSiteSettings はサイト設定 JSON からサイト別 OAuth 設定のシークレットを取り除く
+func RedactSiteSettings(raw datatypes.JSON) datatypes.JSON {
+	if len(raw) == 0 {
+		return raw
+	}
+	var settings map[string]interface{}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return raw
+	}
+	authCfg, ok := settings["auth_config"].(map[string]interface{})
+	if !ok {
+		return raw
+	}
+	settings["auth_config"] = redactSecretKeys(authCfg)
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		return raw
+	}
+	return datatypes.JSON(encoded)
+}
+
 // applySiteAuthOverrides overlays site.Settings["auth_config"] onto a copy of AuthConfig.
 func applySiteAuthOverrides(base model.AuthConfig, site *model.Site) (model.AuthConfig, map[string]interface{}) {
 	cfg := base
@@ -209,7 +257,7 @@ func (h *AuthHandler) GetAuthConfig(c *gin.Context) {
 	}
 
 	respData := gin.H{
-		"config":             cfg,
+		"config":             redactAuthConfig(cfg),
 		"active_rules_count": ruleCount,
 		"oauth_providers":    providers,
 		"github_configured":  ghID != "" && (ghSecret != "" || cfg.GithubClientID != ""),
@@ -221,7 +269,7 @@ func (h *AuthHandler) GetAuthConfig(c *gin.Context) {
 		respData["site_id"] = targetSite.ID
 		respData["site_slug"] = targetSite.Slug
 		respData["site_title"] = targetSite.Title
-		respData["site_auth_config"] = siteAuthMap
+		respData["site_auth_config"] = redactSecretKeys(siteAuthMap)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -342,13 +390,14 @@ func (h *AuthHandler) UpdateAuthConfig(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
 			"message": "サイトのログイン・認証設定を更新しました",
-			"data":    mergedCfg,
+			"data":    redactAuthConfig(mergedCfg),
 		})
 		return
 	}
 
-	if !h.canManageSiteAuth(userID, nil) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "管理者権限が必要です"})
+	// システム全体の認証設定（OAuth シークレット・許可ドメイン・メインドメイン等）は root のみ変更できる。
+	// 以前はサイトを1つでも所有していれば誰でも変更できた。
+	if !h.requireRootUser(c) {
 		return
 	}
 
@@ -411,7 +460,7 @@ func (h *AuthHandler) UpdateAuthConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "認証・システム設定を更新しました",
-		"data":    cfg,
+		"data":    redactAuthConfig(*cfg),
 	})
 }
 
@@ -456,32 +505,6 @@ func (h *AuthHandler) GetSystemDomains(c *gin.Context) {
 			"domains":      result,
 			"main_domains": cfg.MainDomains,
 		},
-	})
-}
-
-// POST /v1/auth/quick-verify (要認証・メールワンクリック即時認証)
-func (h *AuthHandler) QuickVerify(c *gin.Context) {
-	userID := c.GetString("user_id")
-	if userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "認証が必要です"})
-		return
-	}
-
-	var user model.User
-	if err := h.DB.Where("id = ?", userID).First(&user).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "ユーザーが見つかりません"})
-		return
-	}
-
-	user.EmailVerified = true
-	user.VerificationToken = nil
-	user.VerificationExpiresAt = nil
-	h.DB.Save(&user)
-
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "メールアドレスを認証済みに設定しました！",
-		"data":    user,
 	})
 }
 

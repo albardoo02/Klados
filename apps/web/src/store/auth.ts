@@ -15,7 +15,7 @@ export interface User {
 export interface AuthState {
   user: User | null;
   token: string | null;
-  setAuth: (user: User, token: string, rememberMe?: boolean) => void;
+  setAuth: (user: User, token?: string | null, rememberMe?: boolean) => void;
   updateUser: (user: Partial<User>) => void;
   clearAuth: () => void;
 }
@@ -72,6 +72,20 @@ export function removeCrossSubdomainCookie(name: string) {
   purgeCookie(name);
 }
 
+// ログイン用トークン本体はサーバーが HttpOnly Cookie (klados_session) に保存し、JavaScript からは読めない。
+// ストアの token は「ログイン済み」を表す目印で、秘密の値は入らない。
+export const SESSION_MARKER = 'cookie';
+
+// 以前のバージョンが JavaScript から読める場所に保存していたトークンを消す
+function purgeLegacyTokens() {
+  if (typeof window === 'undefined') return;
+  purgeCookie('access_token');
+  try {
+    localStorage.removeItem('access_token');
+    sessionStorage.removeItem('access_token');
+  } catch {}
+}
+
 export function clearAuthStorageAndCookies() {
   if (typeof document !== 'undefined') {
     purgeCookie('access_token');
@@ -89,61 +103,49 @@ export function clearAuthStorageAndCookies() {
   }
 }
 
+// HttpOnly のログイン Cookie はサーバーでしか消せないため、ログアウト API を呼ぶ
+function requestServerLogout() {
+  if (typeof window === 'undefined') return;
+  import('@/lib/api')
+    .then(({ authApi }) => authApi.logout())
+    .catch(() => {});
+}
+
+function parseUser(raw: string | null): User | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && parsed.id ? (parsed as User) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function getInitialAuth(): { user: User | null; token: string | null } {
   if (typeof window === 'undefined') {
     return { user: null, token: null };
   }
-  let token: string | null = null;
-  let user: User | null = null;
+  purgeLegacyTokens();
 
-  // 1. First check shared cross-subdomain cookie (.klados.app)
-  const cookieToken = getCookie('access_token');
-  const cookieUserStr = getCookie('klados_user');
-  if (cookieToken) {
-    token = cookieToken;
-    if (cookieUserStr) {
-      try {
-        user = JSON.parse(cookieUserStr);
-      } catch {}
-    }
-  }
+  // 1. サブドメイン間で共有している表示用のユーザー情報 Cookie
+  let user = parseUser(getCookie('klados_user'));
 
-  // 2. Fallback to localStorage / sessionStorage if no cookie
-  if (!token) {
+  // 2. localStorage / sessionStorage / zustand の永続化データ
+  if (!user) {
     try {
-      token = localStorage.getItem('access_token') || sessionStorage.getItem('access_token');
-      const storedUser = localStorage.getItem('klados_user') || sessionStorage.getItem('klados_user');
-      if (storedUser) {
-        user = JSON.parse(storedUser);
-      }
-    } catch {}
-  }
-
-  // 3. Fallback to persisted klados-auth in localStorage
-  if (!user || !token) {
-    try {
-      const persisted = localStorage.getItem('klados-auth');
-      if (persisted) {
-        const parsed = JSON.parse(persisted);
-        if (parsed?.state) {
-          if (!token && parsed.state.token) token = parsed.state.token;
-          if (!user && parsed.state.user) user = parsed.state.user;
+      user =
+        parseUser(localStorage.getItem('klados_user')) ||
+        parseUser(sessionStorage.getItem('klados_user'));
+      if (!user) {
+        const persisted = localStorage.getItem('klados-auth');
+        if (persisted) {
+          user = parseUser(JSON.stringify(JSON.parse(persisted)?.state?.user ?? null));
         }
       }
     } catch {}
   }
 
-  // Keep localStorage in sync with authoritative session
-  if (token && typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem('access_token', token);
-      if (user) {
-        localStorage.setItem('klados_user', JSON.stringify(user));
-      }
-    } catch {}
-  }
-
-  return { user, token };
+  return { user, token: user ? SESSION_MARKER : null };
 }
 
 const initial = getInitialAuth();
@@ -153,27 +155,21 @@ export const useAuthStore = create<AuthState>()(
     (set) => ({
       user: initial.user,
       token: initial.token,
-      setAuth: (user, token, rememberMe = true) => {
-        const days = rememberMe ? 30 : 1;
-        setCrossSubdomainCookie('access_token', token, days);
-        setCrossSubdomainCookie('klados_user', JSON.stringify(user), days);
-
-        if (rememberMe) {
-          try {
-            localStorage.setItem('access_token', token);
+      // token 引数は互換のため受け取るが保存しない（ログイン Cookie はサーバーが設定済み）
+      setAuth: (user, _token, rememberMe = true) => {
+        void _token;
+        purgeLegacyTokens();
+        setCrossSubdomainCookie('klados_user', JSON.stringify(user), rememberMe ? 30 : 1);
+        try {
+          if (rememberMe) {
             localStorage.setItem('klados_user', JSON.stringify(user));
-            sessionStorage.removeItem('access_token');
             sessionStorage.removeItem('klados_user');
-          } catch {}
-        } else {
-          try {
-            sessionStorage.setItem('access_token', token);
+          } else {
             sessionStorage.setItem('klados_user', JSON.stringify(user));
-            localStorage.removeItem('access_token');
             localStorage.removeItem('klados_user');
-          } catch {}
-        }
-        set({ user, token });
+          }
+        } catch {}
+        set({ user, token: SESSION_MARKER });
       },
       updateUser: (partialUser) => {
         set((state) => {
@@ -181,10 +177,10 @@ export const useAuthStore = create<AuthState>()(
           if (updatedUser) {
             setCrossSubdomainCookie('klados_user', JSON.stringify(updatedUser), 30);
             try {
-              if (localStorage.getItem('access_token')) {
-                localStorage.setItem('klados_user', JSON.stringify(updatedUser));
-              } else if (sessionStorage.getItem('access_token')) {
+              if (sessionStorage.getItem('klados_user')) {
                 sessionStorage.setItem('klados_user', JSON.stringify(updatedUser));
+              } else {
+                localStorage.setItem('klados_user', JSON.stringify(updatedUser));
               }
             } catch {}
           }
@@ -193,19 +189,18 @@ export const useAuthStore = create<AuthState>()(
       },
       clearAuth: () => {
         clearAuthStorageAndCookies();
+        requestServerLogout();
         set({ user: null, token: null });
       },
     }),
     {
       name: 'klados-auth',
-      onRehydrateStorage: () => (state) => {
-        // Hydration callback: ensure state syncs with cookies/storage without silent mutation
+      // トークン（目印）は永続化せず、ユーザー情報だけを保存する
+      partialize: (state) => ({ user: state.user }),
+      onRehydrateStorage: () => () => {
         const sync = getInitialAuth();
-        if (sync.user || sync.token) {
-          useAuthStore.setState({
-            user: sync.user ?? state?.user ?? null,
-            token: sync.token ?? state?.token ?? null,
-          });
+        if (sync.user) {
+          useAuthStore.setState({ user: sync.user, token: SESSION_MARKER });
         }
       },
     }
@@ -214,7 +209,7 @@ export const useAuthStore = create<AuthState>()(
 
 export function syncAuthFromCookies(): { user: User | null; token: string | null } {
   const auth = getInitialAuth();
-  if (auth.user || auth.token) {
+  if (auth.user) {
     useAuthStore.setState({
       user: auth.user,
       token: auth.token,
@@ -222,4 +217,3 @@ export function syncAuthFromCookies(): { user: User | null; token: string | null
   }
   return auth;
 }
-

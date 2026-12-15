@@ -70,7 +70,7 @@ export default async function HomePage() {
               {t('landing.nav_login')}
             </Link>
             <Link
-              href="/register"
+              href="/login"
               className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-primary hover:bg-primary/90 rounded-xl transition-all shadow-sm shadow-primary/25 hover:shadow-primary/40 active:scale-95"
             >
               <span>{t('landing.nav_start_free')}</span>
@@ -111,7 +111,7 @@ export default async function HomePage() {
             {/* CTAボタングループ */}
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 mb-14">
               <Link
-                href="/register"
+                href="/login"
                 className="w-full sm:w-auto px-7 py-3.5 rounded-2xl bg-primary text-primary-foreground font-bold text-base hover:bg-primary/90 transition-all shadow-lg shadow-primary/20 hover:shadow-xl hover:shadow-primary/30 active:scale-98 flex items-center justify-center gap-2"
               >
                 <span>{t('landing.cta_create_website')}</span>
@@ -364,7 +364,7 @@ export default async function HomePage() {
 
               <div className="flex flex-wrap items-center gap-4">
                 <Link
-                  href="/register"
+                  href="/login"
                   className="px-6 py-3 rounded-xl bg-blue-500 hover:bg-blue-600 text-white font-bold text-sm transition-all shadow-md active:scale-95"
                 >
                   サーバーでセットアップする
@@ -451,7 +451,7 @@ export default async function HomePage() {
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
               <Link
-                href="/register"
+                href="/login"
                 className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-primary text-primary-foreground font-bold text-base hover:bg-primary/90 transition-all shadow-lg shadow-primary/20 hover:shadow-primary/30 active:scale-98"
               >
                 無料アカウントを作成する
@@ -480,9 +480,6 @@ export default async function HomePage() {
             </a>
             <Link href="/login" className="hover:text-foreground transition-colors">
               ログイン
-            </Link>
-            <Link href="/register" className="hover:text-foreground transition-colors">
-              新規登録
             </Link>
           </div>
         </div>

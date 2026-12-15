@@ -28,36 +28,8 @@ export const api = axios.create({
   withCredentials: true,
 });
 
-// リクエストインターセプター: JWTトークン付与（localStorage → sessionStorage → cookie の順で探す）
-api.interceptors.request.use((config) => {
-  if (typeof window !== 'undefined') {
-    const match = document.cookie.match(/(?:^|;\s*)access_token=([^;]*)/);
-    const cookieToken = match ? decodeURIComponent(match[1]) : null;
-    let token = cookieToken || localStorage.getItem('access_token') || sessionStorage.getItem('access_token');
-    if (!token) {
-      try {
-        const stored = localStorage.getItem('klados-auth');
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed?.state?.token) {
-            token = parsed.state.token;
-          }
-        }
-      } catch {}
-    }
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-      if (cookieToken && typeof localStorage !== 'undefined') {
-        try {
-          if (localStorage.getItem('access_token') !== cookieToken) {
-            localStorage.setItem('access_token', cookieToken);
-          }
-        } catch {}
-      }
-    }
-  }
-  return config;
-});
+// ブラウザでは認証トークンを JavaScript で扱わない。ログイン状態はサーバーが設定する
+// HttpOnly Cookie (klados_session) で保持され、withCredentials により自動で送信される。
 
 // レスポンスインターセプター: 401時のセッション完全クリア & 安全なリダイレクト
 let isHandling401 = false;
@@ -65,7 +37,8 @@ let isHandling401 = false;
 api.interceptors.response.use(
   (res) => res,
   (error) => {
-    if (error.response?.status === 401) {
+    // パスワード保護サイトの「パスワードが必要」(401, is_protected) はログイン切れではない
+    if (error.response?.status === 401 && !error.response?.data?.is_protected) {
       if (typeof window !== 'undefined') {
         // Cookie, LocalStorage, SessionStorage, Zustand を完全消去
         clearAuthStorageAndCookies();
@@ -144,10 +117,9 @@ export interface AppliedRuleResult {
 
 // --- Auth ---
 export const authApi = {
-  register: (data: { email: string; username: string; password: string; display_name?: string }) =>
-    api.post('/auth/register', data),
   login: (data: { email: string; password: string; remember_me?: boolean }) =>
     api.post('/auth/login', data),
+  logout: () => api.post('/auth/logout'),
   me: () => api.get('/auth/me'),
   validateSession: async () => {
     try {
@@ -175,10 +147,6 @@ export const authApi = {
     api.patch('/auth/profile', data),
   changePassword: (data: { current_password: string; new_password: string }) =>
     api.patch('/auth/password', data),
-  verifyEmail: (token: string) =>
-    api.post('/auth/verify-email', { token }),
-  resendVerification: (email?: string) =>
-    api.post('/auth/resend-verification', { email }),
   demoLogin: () =>
     api.post('/auth/demo-login'),
   googleLogin: (data?: { email?: string; name?: string; token?: string; credential?: string }) =>
@@ -226,8 +194,6 @@ export const authApi = {
         user: any;
       };
     }>('/auth/oauth/relay-exchange', { ticket }),
-  quickVerify: () =>
-    api.post<{ success: boolean; message: string }>('/auth/quick-verify'),
   getAuthConfig: (site?: string) =>
     api.get<{
       success: boolean;

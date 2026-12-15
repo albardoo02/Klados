@@ -110,14 +110,29 @@ func authenticateAPIKey(c *gin.Context, db *gorm.DB, token string) bool {
 	return true
 }
 
-func extractToken(c *gin.Context) string {
-	// Bearer header
+// SessionCookieName はブラウザのログイン状態を保持する HttpOnly Cookie の名前
+const SessionCookieName = "klados_session"
+
+// LegacyTokenCookieName は以前フロントエンドが JavaScript で書き込んでいた Cookie の名前（移行期間の互換用）
+const LegacyTokenCookieName = "access_token"
+
+// ExtractToken は Authorization ヘッダー、ログイン Cookie、旧 Cookie の順でトークンを取り出す
+func ExtractToken(c *gin.Context) string {
+	// Bearer header（API クライアント向け）
 	if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimPrefix(h, "Bearer ")
 	}
-	// Cookie fallback
-	if cookie, err := c.Cookie("access_token"); err == nil {
+	// HttpOnly のログイン Cookie（ブラウザ向け）
+	if cookie, err := c.Cookie(SessionCookieName); err == nil && cookie != "" {
+		return cookie
+	}
+	// 旧形式の Cookie
+	if cookie, err := c.Cookie(LegacyTokenCookieName); err == nil && cookie != "" {
 		return cookie
 	}
 	return ""
+}
+
+func extractToken(c *gin.Context) string {
+	return ExtractToken(c)
 }

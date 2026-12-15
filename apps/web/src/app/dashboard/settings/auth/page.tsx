@@ -90,9 +90,6 @@ export default function AuthSettingsPage() {
   });
 
   // 設定フォーム状態
-  const [requireEmail, setRequireEmail] = useState<boolean | null>(null);
-  const [allowEmailRegistration, setAllowEmailRegistration] = useState<boolean>(true);
-  const [enableEmailLogin, setEnableEmailLogin] = useState<boolean>(true);
   const [enableGithubLogin, setEnableGithubLogin] = useState<boolean>(true);
   const [enableDiscordLogin, setEnableDiscordLogin] = useState<boolean>(true);
   const [enableGoogleLogin, setEnableGoogleLogin] = useState<boolean>(true);
@@ -112,9 +109,6 @@ export default function AuthSettingsPage() {
   // 対象サイト変更時または初期ロード時に設定値を反映
   React.useEffect(() => {
     if (configData?.config) {
-      setRequireEmail(configData.config.require_email_verification);
-      setAllowEmailRegistration(configData.config.allow_email_registration ?? true);
-      setEnableEmailLogin(configData.config.enable_email_login ?? true);
       setEnableGithubLogin(configData.config.enable_github_login ?? true);
       setEnableDiscordLogin(configData.config.enable_discord_login ?? true);
       setEnableGoogleLogin(configData.config.enable_google_login ?? true);
@@ -155,9 +149,6 @@ export default function AuthSettingsPage() {
   const handleSaveConfig = () => {
     updateConfigMutation.mutate({
       site_id: selectedSiteId || undefined,
-      require_email_verification: requireEmail ?? false,
-      allow_email_registration: allowEmailRegistration,
-      enable_email_login: enableEmailLogin,
       enable_github_login: enableGithubLogin,
       enable_discord_login: enableDiscordLogin,
       enable_google_login: enableGoogleLogin,
@@ -177,14 +168,11 @@ export default function AuthSettingsPage() {
   // アジ鯖公式Wiki推奨プリセットを適用
   const applyAzisabaPreset = () => {
     setOnlyRootCanCreateSites(true);
-    setEnableEmailLogin(false);
-    setAllowEmailRegistration(false);
     setEnableDemoLogin(false);
     setEnableGoogleLogin(false);
     setEnableGithubLogin(true);
     setEnableDiscordLogin(true);
     setRestrictToRules(true);
-    setRequireEmail(false);
     setConfigSuccessMsg('アジ鯖公式Wiki推奨プリセットをフォームに反映しました。「設定を保存する」をクリックして確定してください。');
     setTimeout(() => setConfigSuccessMsg(null), 6000);
   };
@@ -517,52 +505,6 @@ export default function AuthSettingsPage() {
             </label>
           </div>
 
-          {/* メール/パスワードログイン */}
-          <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-3 md:col-span-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-indigo-500" />
-                  メールアドレス / パスワードログイン
-                </span>
-                <span className="text-[11px] text-slate-500 block">
-                  オフにするとログイン画面からメール入力フォームが消え、Discord/GitHub等のOAuthのみに絞り込めます
-                </span>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={enableEmailLogin}
-                  onChange={(e) => setEnableEmailLogin(e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
-              </label>
-            </div>
-
-            {/* メール新規登録の許可/禁止（メールログイン有効時のみ） */}
-            {enableEmailLogin && (
-              <div className="pt-2.5 border-t border-slate-200/80 flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-semibold text-slate-800 block">
-                    メールアドレス新規登録（/register）の許可
-                  </span>
-                  <span className="text-[11px] text-slate-500">
-                    オフにすると誰でもアカウントを勝手に作成できる穴を塞ぎます（招待制・既存ユーザー限定）
-                  </span>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={allowEmailRegistration}
-                    onChange={(e) => setAllowEmailRegistration(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
-                </label>
-              </div>
-            )}
-          </div>
         </div>
       </div>
 
@@ -953,59 +895,6 @@ export default function AuthSettingsPage() {
                   <p className="text-[11px] leading-relaxed">
                     <strong>オープンSaaSモード:</strong> ログインしたすべてのユーザーが、個人で新しいサイト（Wiki）を自由に作成できます。
                   </p>
-                )}
-              </div>
-            </div>
-
-            {/* メール認証必須/任意トグル */}
-            <div className="border border-slate-200 rounded-2xl p-5 bg-slate-50/50 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-sm font-bold text-slate-900 block">
-                    メール確認を必須にする
-                  </span>
-                  <span className="text-xs text-slate-500">
-                    オフ（推奨）：登録直後から即時利用可能（メール送信不要）
-                  </span>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={requireEmail ?? false}
-                    onChange={(e) => setRequireEmail(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
-                </label>
-              </div>
-
-              <div
-                className={`text-xs p-3 rounded-xl border ${
-                  requireEmail
-                    ? 'bg-amber-50 text-amber-900 border-amber-200'
-                    : 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                }`}
-              >
-                {requireEmail ? (
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <div>
-                      <strong>本番セキュリティモード:</strong>
-                      <p className="mt-0.5 text-[11px]">
-                        ユーザーはメール受信内のリンクをクリックして確認を完了するまで未認証状態となります。SMTP等のメールサービス環境が必要です。
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-start gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <div>
-                      <strong>かんたん・開発モード（メール設定不要）:</strong>
-                      <p className="mt-0.5 text-[11px]">
-                        メールアドレス登録時、即座に認証済み状態（Email Verified: true）となり、メールサーバーの準備なしですぐに全ての機能が利用できます！
-                      </p>
-                    </div>
-                  </div>
                 )}
               </div>
             </div>

@@ -110,19 +110,14 @@ GitHub リポジトリ同期を使う場合の `GITHUB_APP_*` は [github-sync.m
 
 ## 認証の設定
 
-### メール＆パスワード認証
+### ログイン方式
 
-標準の認証フローです。設定不要ですぐに使えます。
+一般ユーザーは **GitHub / Discord のプロバイダログインのみ** です。メールアドレスでの新規登録とメール確認は廃止しました（メール送信の仕組みがなく、本人確認ができないため）。アカウントは初回のプロバイダログイン時に作成されます。
 
-**フロー:**
-1. `/register` ページでアカウント作成（email / username / password）
-2. メールアドレス確認トークンが発行される（開発環境では `dev_verification_url` がレスポンスに含まれる）
-3. 確認後、`/login` からログイン → JWT トークンが `localStorage` の `access_token` キーに保存される
-
-**パスワード要件:** 8 文字以上
-
-> **開発環境のメール確認**
-> 現在はメール送信が未実装です。登録 API のレスポンスに含まれる `dev_verification_url` を直接ブラウザで開いて確認してください。
+- パスワードログインは **root 管理者の非常用** です。環境変数 `ROOT_PASSWORD`（任意で `ROOT_EMAIL` / `ROOT_USERNAME`）を設定すると root アカウントのパスワードが設定されます。
+- ログイン状態はサーバーが設定する HttpOnly Cookie（`klados_session`）で保持され、JavaScript からトークンは読めません。ログアウトは `POST /v1/auth/logout` で Cookie を削除します。
+- API クライアントからは従来どおり `Authorization: Bearer <JWT または API キー>` も使えます。
+- 開発環境（`ENVIRONMENT` が `production` 以外）では、OAuth 未設定でもログイン画面の簡易ログインとデモログインが使えます。
 
 ---
 
@@ -382,21 +377,7 @@ Get-Content apps/api/.env
 
 ### Google / GitHub ログインでエラーが出る
 
-現在の実装はモックです。ボタンをクリックするとダッシュボードに直接ログインされます（メールアドレスはダミー）。本番の OAuth フローは未実装です。詳細は [認証の設定](#認証の設定) を参照してください。
-
----
-
-### メール確認ができない
-
-開発環境ではメール送信機能が未実装です。アカウント登録後、API のレスポンスに含まれる `dev_verification_url` をコピーしてブラウザで開いてください。
-
-```json
-{
-  "data": {
-    "dev_verification_url": "http://localhost:3000/verify-email?token=xxx"
-  }
-}
-```
+GitHub / Discord は OAuth の Client ID / Secret（環境変数または管理画面の認証設定）が必要です。未設定の開発環境では簡易ログイン（モック）になります。Google は OAuth 連携が未実装のため、開発環境の簡易ログインでのみ表示されます。詳細は [認証の設定](#認証の設定) を参照してください。
 
 ---
 

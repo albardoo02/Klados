@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -45,231 +46,20 @@ func (h *AuthHandler) determineIfRoot(email, username string) bool {
 	return userCount == 0
 }
 
-type registerRequest struct {
-	Email       string `json:"email" binding:"required,email"`
-	Username    string `json:"username" binding:"required,min=3,max=30"`
-	Password    string `json:"password" binding:"required,min=8"`
-	DisplayName string `json:"display_name"`
-}
-
 type loginRequest struct {
 	Email      string `json:"email" binding:"required"`
 	Password   string `json:"password" binding:"required"`
 	RememberMe bool   `json:"remember_me"`
 }
 
+// Register はメールアドレスでの新規登録。メール送信の仕組みがなく本人確認ができないため廃止し、
+// アカウントは GitHub / Discord などのプロバイダログイン時にのみ作成する。
 func (h *AuthHandler) Register(c *gin.Context) {
-	var req registerRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	authConfig := h.getOrCreateAuthConfig()
-
-	var userCount int64
-	h.DB.Model(&model.User{}).Count(&userCount)
-
-	// システム初回構築（ユーザー0人）以外の新規登録セキュリティチェック
-	if userCount > 0 {
-		if !authConfig.EnableEmailLogin || !authConfig.AllowEmailRegistration {
-			c.JSON(http.StatusForbidden, gin.H{"error": "メールアドレスによる新規登録は制限されています。公式DiscordまたはGitHubでログインしてください。"})
-			return
-		}
-
-		// ドメイン制限チェック
-		if authConfig.AllowedDomains != "" {
-			emailLower := strings.ToLower(strings.TrimSpace(req.Email))
-			emailDomain := ""
-			if atIdx := strings.LastIndex(emailLower, "@"); atIdx != -1 {
-				emailDomain = emailLower[atIdx:]
-			}
-			domainAllowed := false
-			for _, d := range strings.Split(authConfig.AllowedDomains, ",") {
-				d = strings.TrimSpace(strings.ToLower(d))
-				if !strings.HasPrefix(d, "@") {
-					d = "@" + d
-				}
-				if emailDomain == d {
-					domainAllowed = true
-					break
-				}
-			}
-			if !domainAllowed {
-				c.JSON(http.StatusForbidden, gin.H{"error": fmt.Sprintf("このメールドメイン（%s）からの登録は許可されていません。", emailDomain)})
-				return
-			}
-		}
-
-		// ルール一致制限チェック
-		if authConfig.RestrictToRules {
-			dummyUser := &model.User{Email: req.Email}
-			matches, _ := h.applyRoutingRules(dummyUser, "email", "", "", "", req.Email, false)
-			var activeRuleCount int64
-			h.DB.Model(&model.AuthRoutingRule{}).Where("enabled = ?", true).Count(&activeRuleCount)
-			if activeRuleCount > 0 && len(matches) == 0 {
-				c.JSON(http.StatusForbidden, gin.H{"error": "承認された関係者リストまたは所属ルールに合致するメールアドレスのみ登録できます。"})
-				return
-			}
-		}
-	}
-
-	hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to hash password"})
-		return
-	}
-
-	emailVerified := !authConfig.RequireEmailVerification
-	isRoot := h.determineIfRoot(req.Email, req.Username)
-
-	pass := string(hashed)
-	verificationToken := uuid.New().String()
-	verificationExpires := time.Now().Add(24 * time.Hour)
-	user := &model.User{
-		Email:                 req.Email,
-		Username:              req.Username,
-		Password:              &pass,
-		DisplayName:           req.DisplayName,
-		IsRoot:                isRoot,
-		EmailVerified:         emailVerified,
-		VerificationToken:     &verificationToken,
-		VerificationExpiresAt: &verificationExpires,
-	}
-
-	if err := h.DB.Create(user).Error; err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "email or username already exists"})
-		return
-	}
-
-	// 振り分けルールの適用
-	h.applyRoutingRules(user, "email", "", "", "", req.Email, true)
-
-	token, err := h.generateToken(user.ID.String(), 24*time.Hour)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
-		return
-	}
-
-	c.JSON(http.StatusCreated, gin.H{
-		"success": true,
-		"data": gin.H{
-			"token":                token,
-			"user":                 user,
-			"dev_verification_url": "http://localhost:3000/verify-email?token=" + verificationToken,
-			"require_verification": authConfig.RequireEmailVerification,
-		},
-	})
+	c.JSON(http.StatusGone, gin.H{"error": "メールアドレスでの新規登録は廃止されました。GitHub または Discord でログインしてください。"})
 }
 
-type verifyEmailRequest struct {
-	Token string `json:"token" binding:"required"`
-}
-
-func (h *AuthHandler) VerifyEmail(c *gin.Context) {
-	var req verifyEmailRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "認証トークンを指定してください"})
-		return
-	}
-
-	var user model.User
-	if err := h.DB.Where("verification_token = ?", req.Token).First(&user).Error; err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "無効な認証トークンです。すでに認証済みか、トークンが正しくありません。"})
-		return
-	}
-
-	if user.VerificationExpiresAt != nil && user.VerificationExpiresAt.Before(time.Now()) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "認証トークンの有効期限が切れています。確認メールを再送してください。"})
-		return
-	}
-
-	user.EmailVerified = true
-	user.VerificationToken = nil
-	user.VerificationExpiresAt = nil
-
-	if err := h.DB.Save(&user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "ユーザー情報の更新に失敗しました"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "メールアドレスの認証が正常に完了しました！",
-		"data":    user,
-	})
-}
-
-type resendVerificationRequest struct {
-	Email string `json:"email"`
-}
-
-func (h *AuthHandler) ResendVerification(c *gin.Context) {
-	var user model.User
-
-	// ログイン中のユーザー、またはリクエストボディのEmailから取得
-	userID := c.GetString("user_id")
-	if userID == "" {
-		if authHeader := c.GetHeader("Authorization"); len(authHeader) > 7 && authHeader[:7] == "Bearer " {
-			tokenStr := authHeader[7:]
-			claims := jwt.MapClaims{}
-			if t, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (interface{}, error) {
-				return []byte(h.JWTSecret), nil
-			}, jwt.WithValidMethods([]string{"HS256"})); err == nil && t.Valid {
-				if sub, ok := claims["sub"].(string); ok {
-					userID = sub
-				}
-			}
-		}
-	}
-
-	if userID != "" {
-		if err := h.DB.Where("id = ?", userID).First(&user).Error; err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "ユーザーが見つかりません"})
-			return
-		}
-	} else {
-		var req resendVerificationRequest
-		if err := c.ShouldBindJSON(&req); err != nil || req.Email == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "メールアドレスを指定してください"})
-			return
-		}
-		if err := h.DB.Where("email = ?", req.Email).First(&user).Error; err != nil {
-			// セキュリティのため存在しない場合でも成功レスポンスを返す
-			c.JSON(http.StatusOK, gin.H{"success": true, "message": "確認メールを送信しました"})
-			return
-		}
-	}
-
-	if user.EmailVerified {
-		c.JSON(http.StatusOK, gin.H{
-			"success":          true,
-			"message":          "このメールアドレスは既に認証済みです",
-			"already_verified": true,
-		})
-		return
-	}
-
-	newToken := uuid.New().String()
-	newExpires := time.Now().Add(24 * time.Hour)
-	user.VerificationToken = &newToken
-	user.VerificationExpiresAt = &newExpires
-
-	if err := h.DB.Save(&user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "認証トークンの再発行に失敗しました"})
-		return
-	}
-
-	devURL := "http://localhost:3000/verify-email?token=" + newToken
-
-	c.JSON(http.StatusOK, gin.H{
-		"success":              true,
-		"message":              "確認メールを送信しました（開発環境用リンクを発行しました）",
-		"token":                newToken,
-		"dev_verification_url": devURL,
-	})
-}
-
+// Login はパスワードログイン。一般ユーザーはプロバイダログインのみとし、
+// パスワードは root 管理者の非常用（環境変数 ROOT_PASSWORD）に限定する。
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req loginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -277,77 +67,31 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	input := strings.TrimSpace(req.Email)
-	inputLower := strings.ToLower(input)
+	inputLower := strings.ToLower(strings.TrimSpace(req.Email))
+	invalid := func() {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "メールアドレス/ユーザー名、またはパスワードが正しくありません"})
+	}
 
 	var user model.User
 	if err := h.DB.Where("LOWER(email) = ? OR LOWER(username) = ?", inputLower, inputLower).First(&user).Error; err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "メールアドレス/ユーザー名、またはパスワードが正しくありません"})
+		invalid()
 		return
 	}
-
-	if user.Password == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "このアカウントはパスワード未設定です。OAuth（Discord/GitHub）でログインしてください。"})
+	if user.Password == nil || *user.Password == "" {
+		invalid()
 		return
 	}
-
 	if err := bcrypt.CompareHashAndPassword([]byte(*user.Password), []byte(req.Password)); err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "メールアドレス/ユーザー名、またはパスワードが正しくありません"})
+		invalid()
+		return
+	}
+	// パスワードが正しい場合のみ理由を伝える（存在確認に使われないよう、照合前は同じエラーにする）
+	if !user.IsRoot {
+		c.JSON(http.StatusForbidden, gin.H{"error": "パスワードログインは管理者専用です。GitHub または Discord でログインしてください。"})
 		return
 	}
 
-	authConfig := h.getOrCreateAuthConfig()
-
-	// root 管理者以外に対するセキュリティ制限チェック
-	if !user.IsRoot {
-		if !authConfig.EnableEmailLogin {
-			c.JSON(http.StatusForbidden, gin.H{"error": "メールアドレスによるログインは無効化されています。指定の認証プロバイダーをご利用ください。"})
-			return
-		}
-
-		if authConfig.RequireEmailVerification && !user.EmailVerified {
-			c.JSON(http.StatusForbidden, gin.H{"error": "メールアドレスの確認が完了していません。確認メールのリンクをご確認ください。"})
-			return
-		}
-
-		// ドメイン制限チェック
-		if authConfig.AllowedDomains != "" {
-			emailLower := strings.ToLower(strings.TrimSpace(user.Email))
-			emailDomain := ""
-			if atIdx := strings.LastIndex(emailLower, "@"); atIdx != -1 {
-				emailDomain = emailLower[atIdx:]
-			}
-			domainAllowed := false
-			for _, d := range strings.Split(authConfig.AllowedDomains, ",") {
-				d = strings.TrimSpace(strings.ToLower(d))
-				if !strings.HasPrefix(d, "@") {
-					d = "@" + d
-				}
-				if emailDomain == d {
-					domainAllowed = true
-					break
-				}
-			}
-			if !domainAllowed {
-				c.JSON(http.StatusForbidden, gin.H{"error": fmt.Sprintf("このメールドメイン（%s）からのログインは許可されていません。", emailDomain)})
-				return
-			}
-		}
-
-		// ルール一致制限チェック
-		if authConfig.RestrictToRules {
-			dummyUser := &model.User{Email: user.Email}
-			matches, _ := h.applyRoutingRules(dummyUser, "email", "", "", "", user.Email, false)
-			var activeRuleCount int64
-			h.DB.Model(&model.AuthRoutingRule{}).Where("enabled = ?", true).Count(&activeRuleCount)
-			if activeRuleCount > 0 && len(matches) == 0 {
-				c.JSON(http.StatusForbidden, gin.H{"error": "承認された関係者リストまたは所属ルールに合致するユーザーのみログインできます。"})
-				return
-			}
-		}
-	}
-
-	// remember_me=true → 30日、false → 1日（ブラウザセッション相当）
+	// remember_me=true → 30日、false → 1日（ブラウザを閉じると Cookie も消える）
 	ttl := 24 * time.Hour
 	if req.RememberMe {
 		ttl = 30 * 24 * time.Hour
@@ -358,6 +102,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
 		return
 	}
+	h.setSessionCookie(c, token, ttl, req.RememberMe)
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"token": token, "user": user, "remember_me": req.RememberMe}})
 }
@@ -403,8 +148,23 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	user.DisplayName = req.DisplayName
-	user.AvatarURL = req.AvatarURL
+	displayName := strings.TrimSpace(req.DisplayName)
+	if utf8.RuneCountInString(displayName) > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "表示名は100文字以内で入力してください"})
+		return
+	}
+	avatarURL := strings.TrimSpace(req.AvatarURL)
+	if avatarURL != "" {
+		lower := strings.ToLower(avatarURL)
+		isRelative := strings.HasPrefix(avatarURL, "/") && !strings.HasPrefix(avatarURL, "//")
+		if len(avatarURL) > 2048 || !(isRelative || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "アバター画像のURLが不正です"})
+			return
+		}
+	}
+
+	user.DisplayName = displayName
+	user.AvatarURL = avatarURL
 
 	if err := h.DB.Save(&user).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update profile"})
@@ -416,7 +176,7 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 
 type changePasswordRequest struct {
 	CurrentPassword string `json:"current_password" binding:"required"`
-	NewPassword     string `json:"new_password" binding:"required,min=8"`
+	NewPassword     string `json:"new_password" binding:"required,min=8,max=72"`
 }
 
 func (h *AuthHandler) ChangePassword(c *gin.Context) {
@@ -434,6 +194,11 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 
+	// パスワードログインは root 専用のため、パスワードの設定・変更も root に限る
+	if !user.IsRoot {
+		c.JSON(http.StatusForbidden, gin.H{"error": "パスワードは管理者のみ設定できます"})
+		return
+	}
 	if user.Password != nil && *user.Password != "" {
 		if err := bcrypt.CompareHashAndPassword([]byte(*user.Password), []byte(req.CurrentPassword)); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "現在のパスワードが正しくありません"})
@@ -469,17 +234,16 @@ func (h *AuthHandler) DemoLogin(c *gin.Context) {
 	var user model.User
 	demoEmail := "demo@klados.app"
 
+	// 本番環境では誰でも使えるデモアカウントに root 権限を与えない（全サイト・認証設定の乗っ取りになる）
+	demoIsRoot := !h.isProduction()
+
 	if err := h.DB.Where("email = ?", demoEmail).First(&user).Error; err != nil {
-		// デモユーザー作成
-		pass := "demo12345"
-		hashed, _ := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.DefaultCost)
-		passStr := string(hashed)
+		// デモユーザー作成。パスワードは設定しない（固定パスワードだとデモ無効化後もログインできてしまう）
 		user = model.User{
 			Email:         demoEmail,
 			Username:      "demo_user",
 			DisplayName:   "デモ体験ユーザー",
-			Password:      &passStr,
-			IsRoot:        true, // デモ環境ではroot操作を試せる
+			IsRoot:        demoIsRoot, // 開発環境ではroot操作を試せる
 			EmailVerified: true,
 			Plan:          model.PlanFree,
 		}
@@ -545,9 +309,16 @@ console.log("Hello, Klados!");
 			}
 			h.DB.Create(&page)
 		}
-	} else if !user.IsRoot {
-		user.IsRoot = true
-		h.DB.Model(&user).Update("is_root", true)
+	} else {
+		if user.IsRoot != demoIsRoot {
+			user.IsRoot = demoIsRoot
+			h.DB.Model(&user).Update("is_root", demoIsRoot)
+		}
+		if user.Password != nil {
+			// 旧バージョンが設定した既知のパスワード (demo12345) を無効化する
+			user.Password = nil
+			h.DB.Model(&user).Update("password", nil)
+		}
 	}
 
 	token, err := h.generateToken(user.ID.String(), 30*24*time.Hour)
@@ -555,6 +326,7 @@ console.log("Hello, Klados!");
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
 		return
 	}
+	h.setSessionCookie(c, token, 30*24*time.Hour, true)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -854,9 +626,7 @@ func (h *AuthHandler) exchangeGitHubCode(ctx context.Context, code, redirectURI,
 						break
 					}
 				}
-				if email == "" && len(emails) > 0 {
-					email = emails[0].Email
-				}
+				// 未確認のメールアドレスは既存アカウントとの紐付けに使えないため採用しない
 			}
 		}
 	}
@@ -1041,8 +811,9 @@ func (h *AuthHandler) exchangeDiscordCode(ctx context.Context, code, redirectURI
 	if dcUser.Avatar != "" {
 		avatarURL = fmt.Sprintf("https://cdn.discordapp.com/avatars/%s/%s.png", dcUser.ID, dcUser.Avatar)
 	}
+	// 未確認のメールアドレスは信用しない（同じメールの既存アカウントに紐付けられて乗っ取られるため）
 	email = dcUser.Email
-	if email == "" {
+	if email == "" || !dcUser.Verified {
 		email = fmt.Sprintf("%s@discord.user", dcUser.ID)
 	}
 
@@ -1282,6 +1053,7 @@ func (h *AuthHandler) completeOAuthLogin(
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "トークンの生成に失敗しました"})
 		return
 	}
+	h.setSessionCookie(c, token, 30*24*time.Hour, true)
 
 	respData := gin.H{
 		"token":           token,
@@ -1365,6 +1137,8 @@ func (h *AuthHandler) RelayExchange(c *gin.Context) {
 		return
 	}
 
+	// リレー先（独自ドメイン）でもログイン状態を HttpOnly Cookie で保持する
+	h.setSessionCookie(c, ticket.Token, 30*24*time.Hour, true)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
@@ -1435,7 +1209,19 @@ func (h *AuthHandler) DiscordLogin(c *gin.Context) {
 	h.handleOAuthUser(c, req)
 }
 
+// isProduction は本番環境で動作しているかを返す
+func (h *AuthHandler) isProduction() bool {
+	return h.Cfg != nil && h.Cfg.Environment == "production"
+}
+
+// handleOAuthUser は開発用の簡易（モック）ソーシャルログイン。
+// リクエストのメールアドレスをそのまま信用するため、本番で有効だと任意アカウント（root 含む）の
+// 乗っ取りや、所属組織の自己申告による振り分けルール回避ができてしまう。開発環境限定とする。
 func (h *AuthHandler) handleOAuthUser(c *gin.Context, req oauthLoginRequest) {
+	if h.isProduction() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "この簡易ログインは本番環境では利用できません。OAuth 認証をご利用ください。"})
+		return
+	}
 	var orgs []string
 	if req.Org != "" {
 		orgs = []string{req.Org}

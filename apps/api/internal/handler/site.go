@@ -16,10 +16,11 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/klados/api/internal/mdcompat"
+	"github.com/klados/api/internal/middleware"
 	"github.com/klados/api/internal/model"
 	"golang.org/x/crypto/bcrypt"
-	"gorm.io/datatypes"
 	"gopkg.in/yaml.v3"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
@@ -84,6 +85,7 @@ func (h *SiteHandler) List(c *gin.Context) {
 
 	for _, s := range ownedSites {
 		siteMap[s.ID] = true
+		s.Settings = RedactSiteSettings(s.Settings)
 		role := model.RoleOwner
 		isOwner := s.UserID == userID || currentUser.IsRoot
 		if currentUser.IsRoot && s.UserID != userID {
@@ -99,6 +101,7 @@ func (h *SiteHandler) List(c *gin.Context) {
 	for _, m := range memberRecords {
 		if !siteMap[m.SiteID] && m.Site.ID != uuid.Nil {
 			siteMap[m.SiteID] = true
+			m.Site.Settings = RedactSiteSettings(m.Site.Settings)
 			results = append(results, SiteResponseItem{
 				Site:    m.Site,
 				Role:    m.Role,
@@ -203,7 +206,7 @@ func (h *SiteHandler) Get(c *gin.Context) {
 			"theme":         site.Theme,
 			"is_public":     site.IsPublic,
 			"is_protected":  site.IsProtected,
-			"settings":      site.Settings,
+			"settings":      RedactSiteSettings(site.Settings),
 			"created_at":    site.CreatedAt,
 			"updated_at":    site.UpdatedAt,
 			"role":          access.Role,
@@ -232,10 +235,22 @@ func (h *SiteHandler) Update(c *gin.Context) {
 	}
 	_ = access
 
-	if title, ok := rawReq["title"].(string); ok && title != "" {
-		site.Title = title
+	if title, ok := rawReq["title"].(string); ok && strings.TrimSpace(title) != "" {
+		site.Title = strings.TrimSpace(title)
 	}
-	if slug, ok := rawReq["slug"].(string); ok && slug != "" {
+	if slug, ok := rawReq["slug"].(string); ok && slug != "" && slug != site.Slug {
+		// 作成時と同じ制約（3〜63文字）を課し、重複は 500 ではなく 409 で返す
+		slug = strings.TrimSpace(slug)
+		if n := len(slug); n < 3 || n > 63 || strings.ContainsAny(slug, "/\\?#%: ") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "サブドメインは3〜63文字で、記号 / \\ ? # % : と空白は使用できません"})
+			return
+		}
+		var dup int64
+		h.DB.Model(&model.Site{}).Where("LOWER(slug) = LOWER(?) AND id != ?", slug, site.ID).Count(&dup)
+		if dup > 0 {
+			c.JSON(http.StatusConflict, gin.H{"error": "slug already in use"})
+			return
+		}
 		site.Slug = slug
 	}
 	if desc, ok := rawReq["description"].(string); ok {
@@ -248,7 +263,13 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		site.IsPublic = isPub
 	}
 	if customDomain, ok := rawReq["custom_domain"].(string); ok {
-		site.CustomDomain = customDomain
+		// UpdateCustomDomain と同じ検証を通す（他サイトのドメインを奪えないようにする）
+		domain, errMsg, status := h.normalizeCustomDomain(customDomain, site.ID)
+		if errMsg != "" {
+			c.JSON(status, gin.H{"error": errMsg})
+			return
+		}
+		site.CustomDomain = domain
 	}
 
 	// settings のディープマージ (既存キーを保持しつつ更新)
@@ -269,6 +290,7 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		return
 	}
 
+	site.Settings = RedactSiteSettings(site.Settings)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": site})
 }
 
@@ -310,13 +332,7 @@ func (h *SiteHandler) Delete(c *gin.Context) {
 }
 
 func extractTokenFromHeaderOrCookie(c *gin.Context) string {
-	if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		return strings.TrimPrefix(h, "Bearer ")
-	}
-	if cookie, err := c.Cookie("access_token"); err == nil {
-		return cookie
-	}
-	return ""
+	return middleware.ExtractToken(c)
 }
 
 func (h *SiteHandler) GetBySlug(c *gin.Context) {
@@ -381,7 +397,7 @@ func (h *SiteHandler) GetBySlug(c *gin.Context) {
 			"theme":               site.Theme,
 			"is_public":           site.IsPublic,
 			"is_protected":        site.IsProtected,
-			"settings":            site.Settings,
+			"settings":            RedactSiteSettings(site.Settings),
 			"created_at":          site.CreatedAt,
 			"updated_at":          site.UpdatedAt,
 			"can_edit":            canEdit,
@@ -407,23 +423,10 @@ func (h *SiteHandler) UpdateCustomDomain(c *gin.Context) {
 		return
 	}
 
-	domain := strings.ToLower(strings.TrimSpace(req.CustomDomain))
-	domain = strings.TrimPrefix(domain, "http://")
-	domain = strings.TrimPrefix(domain, "https://")
-	domain = strings.TrimRight(domain, "/")
-
-	if domain != "" {
-		if strings.Contains(domain, " ") || !strings.Contains(domain, ".") {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid custom domain format"})
-			return
-		}
-
-		var count int64
-		h.DB.Model(&model.Site{}).Where("custom_domain = ? AND id != ?", domain, site.ID).Count(&count)
-		if count > 0 {
-			c.JSON(http.StatusConflict, gin.H{"error": "custom domain already in use"})
-			return
-		}
+	domain, errMsg, status := h.normalizeCustomDomain(req.CustomDomain, site.ID)
+	if errMsg != "" {
+		c.JSON(status, gin.H{"error": errMsg})
+		return
 	}
 
 	site.CustomDomain = domain
@@ -432,7 +435,33 @@ func (h *SiteHandler) UpdateCustomDomain(c *gin.Context) {
 		return
 	}
 
+	site.Settings = RedactSiteSettings(site.Settings)
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": site})
+}
+
+// normalizeCustomDomain はカスタムドメインを正規化し、形式と重複を検証する。
+// エラー時は (空, メッセージ, ステータス) を返す。
+func (h *SiteHandler) normalizeCustomDomain(raw string, siteID uuid.UUID) (string, string, int) {
+	domain := strings.ToLower(strings.TrimSpace(raw))
+	domain = strings.TrimPrefix(domain, "http://")
+	domain = strings.TrimPrefix(domain, "https://")
+	domain = strings.TrimRight(domain, "/")
+	if domain == "" {
+		return "", "", 0
+	}
+	if len(domain) > 253 || strings.ContainsAny(domain, " /\\?#@:") || !strings.Contains(domain, ".") ||
+		strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") {
+		return "", "invalid custom domain format", http.StatusBadRequest
+	}
+	// 他サイトのスラッグと衝突するドメインも、公開 API の (slug OR custom_domain) 照合を曖昧にするため拒否する
+	var count int64
+	h.DB.Model(&model.Site{}).
+		Where("(LOWER(custom_domain) = ? OR LOWER(slug) = ?) AND id != ?", domain, domain, siteID).
+		Count(&count)
+	if count > 0 {
+		return "", "custom domain already in use", http.StatusConflict
+	}
+	return domain, "", 0
 }
 
 // VerifyDomain verifies that the site's custom domain CNAME points to cname.klados.app or klados.app
@@ -501,7 +530,7 @@ func (h *SiteHandler) VerifyDomain(c *gin.Context) {
 func (h *SiteHandler) GetSitemap(c *gin.Context) {
 	slug := c.Param("slug")
 	var site model.Site
-	if err := h.DB.Where("(slug = ? OR custom_domain = ?) AND is_public = ?", slug, slug, true).First(&site).Error; err != nil {
+	if err := h.DB.Where("(LOWER(slug) = LOWER(?) OR LOWER(custom_domain) = LOWER(?)) AND is_public = ?", slug, slug, true).First(&site).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "site not found"})
 		return
 	}
@@ -511,9 +540,13 @@ func (h *SiteHandler) GetSitemap(c *gin.Context) {
 		baseURL = "https://" + site.CustomDomain
 	}
 
+	// パスワード保護サイトはページ一覧（スラッグ）を公開しない
 	var pages []model.Page
-	h.DB.Where("site_id = ? AND status = ? AND deleted_at IS NULL", site.ID, model.PageStatusPublished).
-		Order("position asc, created_at asc").Find(&pages)
+	if !site.IsProtected {
+		h.DB.Select("slug, updated_at, published_at").
+			Where("site_id = ? AND status = ? AND deleted_at IS NULL", site.ID, model.PageStatusPublished).
+			Order("position asc, created_at asc").Find(&pages)
+	}
 
 	urls := []SitemapURL{
 		{
@@ -556,7 +589,7 @@ func (h *SiteHandler) GetSitemap(c *gin.Context) {
 func (h *SiteHandler) GetRobotsTxt(c *gin.Context) {
 	slug := c.Param("slug")
 	var site model.Site
-	if err := h.DB.Where("(slug = ? OR custom_domain = ?) AND is_public = ?", slug, slug, true).First(&site).Error; err != nil {
+	if err := h.DB.Where("(LOWER(slug) = LOWER(?) OR LOWER(custom_domain) = LOWER(?)) AND is_public = ?", slug, slug, true).First(&site).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "site not found"})
 		return
 	}

@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -22,6 +23,29 @@ type createCommentRequest struct {
 type createPublicCommentRequest struct {
 	Content    string `json:"content" binding:"required"`
 	AuthorName string `json:"author_name"`
+}
+
+const (
+	maxCommentRunes    = 5000
+	maxAuthorNameRunes = 50
+)
+
+// normalizeComment は本文と投稿者名を整形・検証し、問題があれば 400 を返して false を返す
+func normalizeComment(c *gin.Context, content, authorName string) (string, string, bool) {
+	content = strings.TrimSpace(content)
+	authorName = strings.TrimSpace(authorName)
+	if content == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "コメント本文を入力してください"})
+		return "", "", false
+	}
+	if utf8.RuneCountInString(content) > maxCommentRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "コメントは5000文字以内で入力してください"})
+		return "", "", false
+	}
+	if utf8.RuneCountInString(authorName) > maxAuthorNameRunes {
+		authorName = string([]rune(authorName)[:maxAuthorNameRunes])
+	}
+	return content, authorName, true
 }
 
 // List comments for a page (authenticated)
@@ -71,8 +95,11 @@ func (h *CommentHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	content, authorName, ok := normalizeComment(c, req.Content, req.AuthorName)
+	if !ok {
+		return
+	}
 
-	authorName := strings.TrimSpace(req.AuthorName)
 	if authorName == "" {
 		if userUID != nil {
 			var user model.User
@@ -94,7 +121,7 @@ func (h *CommentHandler) Create(c *gin.Context) {
 		PageID:     page.ID,
 		UserID:     userUID,
 		AuthorName: authorName,
-		Content:    strings.TrimSpace(req.Content),
+		Content:    content,
 	}
 
 	if err := h.DB.Create(comment).Error; err != nil {
@@ -160,7 +187,7 @@ func (h *CommentHandler) resolvePublicPage(c *gin.Context) (*model.Site, *model.
 	}
 
 	var site model.Site
-	if err := h.DB.Where("(slug = ? OR custom_domain = ?) AND is_public = ?", siteSlug, siteSlug, true).First(&site).Error; err != nil {
+	if err := h.DB.Where("(LOWER(slug) = LOWER(?) OR LOWER(custom_domain) = LOWER(?)) AND is_public = ?", siteSlug, siteSlug, true).First(&site).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "site not found"})
 		return nil, nil, false
 	}
@@ -173,7 +200,7 @@ func (h *CommentHandler) resolvePublicPage(c *gin.Context) (*model.Site, *model.
 	var page model.Page
 	var err error
 	if clean == "" || clean == "index" {
-		err = h.DB.Where("site_id = ? AND slug IN ('index', 'home', '') AND status = ? AND deleted_at IS NULL",
+		err = h.DB.Where("site_id = ? AND LOWER(slug) IN ('index', 'home', 'readme', '') AND status = ? AND deleted_at IS NULL",
 			site.ID, model.PageStatusPublished).Order("position asc, created_at asc").First(&page).Error
 		if err != nil {
 			err = h.DB.Where("site_id = ? AND status = ? AND deleted_at IS NULL", site.ID, model.PageStatusPublished).
@@ -220,8 +247,10 @@ func (h *CommentHandler) CreatePublic(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
-	authorName := strings.TrimSpace(req.AuthorName)
+	content, authorName, ok := normalizeComment(c, req.Content, req.AuthorName)
+	if !ok {
+		return
+	}
 	if authorName == "" {
 		authorName = "Guest"
 	}
@@ -237,7 +266,7 @@ func (h *CommentHandler) CreatePublic(c *gin.Context) {
 		PageID:     page.ID,
 		UserID:     userUID,
 		AuthorName: authorName,
-		Content:    strings.TrimSpace(req.Content),
+		Content:    content,
 	}
 
 	if err := h.DB.Create(comment).Error; err != nil {

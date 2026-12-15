@@ -38,7 +38,6 @@ import {
   Link2,
   Info,
   LogIn,
-  UserPlus,
   FolderTree,
   Plus,
   User,
@@ -1198,13 +1197,6 @@ export default function SitePageClient() {
                   <LogIn className="size-3.5 text-slate-400" />
                   <span>ログイン</span>
                 </PortalLink>
-                <PortalLink
-                  href={`/register?site=${encodeURIComponent(siteSlug)}`}
-                  className="inline-flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-xl text-white shadow-2xs hover:opacity-90 transition-opacity"
-                  style={{ backgroundColor: brandPrimaryColor }}
-                >
-                  <span>新規登録</span>
-                </PortalLink>
               </div>
             ) : (
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -1503,15 +1495,6 @@ export default function SitePageClient() {
                       >
                         <LogIn className="size-4 text-primary" />
                         <span>ログイン</span>
-                      </PortalLink>
-                      <PortalLink
-                        href={`/register?site=${encodeURIComponent(siteSlug)}`}
-                        onClick={() => setMobileMenuOpen(false)}
-                        className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium text-white shadow-xs transition-opacity hover:opacity-90"
-                        style={{ backgroundColor: brandPrimaryColor }}
-                      >
-                        <UserPlus className="size-4" />
-                        <span>新規アカウント登録</span>
                       </PortalLink>
                     </div>
                   ) : (

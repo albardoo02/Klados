@@ -83,9 +83,12 @@ func RateLimit(requestsPerMinute int, burst int) gin.HandlerFunc {
 	limiter := NewIPRateLimiter(requestsPerMinute, burst)
 
 	return func(c *gin.Context) {
-		// 静的メディアファイル（画像・アセット）へのリクエストはレートリミット対象外
+		// 静的メディアファイル（画像・アセット）の取得はレートリミット対象外。
+		// アップロードや削除などの書き込み系（/v1/media/upload 等）は対象にする。
 		path := c.Request.URL.Path
-		if strings.HasPrefix(path, "/v1/public/media") || strings.HasPrefix(path, "/v1/media/") {
+		isRead := c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead
+		if isRead && !strings.HasSuffix(path, "/export") &&
+			(strings.HasPrefix(path, "/v1/public/media") || strings.HasPrefix(path, "/v1/media/")) {
 			c.Next()
 			return
 		}

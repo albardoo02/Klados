@@ -259,9 +259,6 @@ export default function SiteSettingsPage() {
     mutationFn: () =>
       authApi.updateAuthConfig({
         site_id: id,
-        enable_email_login: siteAuthForm.enable_email_login,
-        allow_email_registration: siteAuthForm.allow_email_registration,
-        require_email_verification: siteAuthForm.require_email_verification,
         enable_github_login: siteAuthForm.enable_github_login,
         enable_discord_login: siteAuthForm.enable_discord_login,
         enable_google_login: siteAuthForm.enable_google_login,
@@ -487,9 +484,6 @@ export default function SiteSettingsPage() {
         azisaba_editor_policy: buildAzisabaPolicyPayload(),
         auth_config: {
           ...(site?.settings?.auth_config || {}),
-          enable_email_login: siteAuthForm.enable_email_login,
-          allow_email_registration: siteAuthForm.allow_email_registration,
-          require_email_verification: siteAuthForm.require_email_verification,
           enable_github_login: siteAuthForm.enable_github_login,
           enable_discord_login: siteAuthForm.enable_discord_login,
           enable_google_login: siteAuthForm.enable_google_login,
@@ -1204,56 +1198,6 @@ export default function SiteSettingsPage() {
                 />
               </label>
 
-              {/* メールアドレスログイン */}
-              <div className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-3 sm:col-span-2">
-                <label className="flex items-center justify-between cursor-pointer">
-                  <div>
-                    <span className="text-xs font-bold block">メールアドレス / パスワードログイン</span>
-                    <span className="text-[11px] text-muted-foreground">
-                      オフにすると、このサイトからのログイン画面ではSNS/OAuthログインのみが表示されます
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={siteAuthForm.enable_email_login}
-                    onChange={(e) => setSiteAuthForm({ ...siteAuthForm, enable_email_login: e.target.checked })}
-                    className="size-4 rounded border-border text-primary focus:ring-primary"
-                  />
-                </label>
-
-                {siteAuthForm.enable_email_login && (
-                  <div className="pt-2.5 border-t border-border/60 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <div>
-                        <span className="text-xs font-semibold block">新規メール登録（/register）を許可</span>
-                        <span className="text-[10px] text-muted-foreground">オフで招待・既存メンバーのみに制限</span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={siteAuthForm.allow_email_registration}
-                        onChange={(e) =>
-                          setSiteAuthForm({ ...siteAuthForm, allow_email_registration: e.target.checked })
-                        }
-                        className="size-4 rounded border-border text-primary focus:ring-primary"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <div>
-                        <span className="text-xs font-semibold block">メール確認を必須にする</span>
-                        <span className="text-[10px] text-muted-foreground">オフで登録直後から即時利用可能</span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={siteAuthForm.require_email_verification}
-                        onChange={(e) =>
-                          setSiteAuthForm({ ...siteAuthForm, require_email_verification: e.target.checked })
-                        }
-                        className="size-4 rounded border-border text-primary focus:ring-primary"
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
             </div>
           </div>
 

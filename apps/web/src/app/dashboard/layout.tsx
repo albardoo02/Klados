@@ -15,9 +15,7 @@ import {
   ChevronDown,
   FolderKanban,
   Settings,
-  AlertTriangle,
   ShieldCheck,
-  CheckCircle2,
 } from 'lucide-react';
 import { authApi } from '@/lib/api';
 import { UserAvatar } from '@/components/user-avatar';
@@ -27,87 +25,42 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
   const isEditPage = Boolean(pathname?.includes('/pages/') && pathname?.endsWith('/edit'));
-  const { user, token, clearAuth, updateUser } = useAuthStore();
+  const { user, setAuth, clearAuth, updateUser } = useAuthStore();
   const [authReady, setAuthReady] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
-  const [resending, setResending] = useState(false);
-  const [resendStatus, setResendStatus] = useState<string | null>(null);
-  const [quickVerifying, setQuickVerifying] = useState(false);
-
-  const handleQuickVerify = async () => {
-    setQuickVerifying(true);
-    try {
-      await authApi.quickVerify();
-      if (user) {
-        updateUser({ email_verified: true });
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setQuickVerifying(false);
-    }
-  };
-
-  const handleResend = async () => {
-    setResending(true);
-    setResendStatus(null);
-    try {
-      const res = await authApi.resendVerification(user?.email);
-      setResendStatus(res.data?.dev_verification_url || t('email_banner.resend_button'));
-    } catch {
-      setResendStatus(t('email_banner.resend_failed'));
-    } finally {
-      setResending(false);
-    }
-  };
-
   useEffect(() => {
     let isMounted = true;
 
     async function verifyAuth() {
-      // 1. ストアまたはCookie/Storageから認証情報を確認・同期
-      let currentToken = token;
-      let currentUser = user;
-
-      if (!currentToken || !currentUser) {
-        const recovered = syncAuthFromCookies();
-        currentToken = recovered.token;
-        currentUser = recovered.user;
-      }
-
-      // 未認証ならセッションを確実にクリアしてログイン画面へ
-      if (!currentToken || !currentUser) {
-        if (isMounted) {
-          clearAuth();
-          router.replace('/login');
-        }
-        return;
-      }
-
-      // 2. サーバー側でトークンの有効性を検証 (/auth/me)
+      // ログイン状態の正は HttpOnly Cookie。手元のユーザー情報の有無にかかわらずサーバーに確認する
+      const local = user ?? syncAuthFromCookies().user;
       try {
         const res = await authApi.me();
-        if (isMounted) {
-          if (res.data?.data) {
+        if (!isMounted) return;
+        if (res.data?.data) {
+          if (local) {
             updateUser(res.data.data);
+          } else {
+            setAuth(res.data.data);
           }
-          setAuthReady(true);
         }
+        setAuthReady(true);
       } catch (err: unknown) {
         const error = err as { response?: { status?: number } };
+        if (!isMounted) return;
         // 401 や 403 など認証失効の場合はクリーンアップして期限切れ通知付きでリダイレクト
         if (error?.response?.status === 401 || error?.response?.status === 403) {
-          if (isMounted) {
-            clearAuth();
-            router.replace('/login?session_expired=1');
-          }
+          clearAuth();
+          router.replace(local ? '/login?session_expired=1' : '/login');
           return;
         }
-        // ネットワーク切断やAPI一時不通等の場合は、ローカル情報を信用してアクセスを許可
-        if (isMounted) {
+        // ネットワーク切断やAPI一時不通等の場合は、ローカル情報があればアクセスを許可
+        if (local) {
           setAuthReady(true);
+        } else {
+          router.replace('/login');
         }
       }
     }
@@ -117,7 +70,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return () => {
       isMounted = false;
     };
-  }, [router, clearAuth, updateUser]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router, clearAuth, updateUser, setAuth]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -323,55 +277,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </div>
       </nav>
-      )}
-
-      {/* メールアドレス未確認バナー */}
-      {user && user.email_verified === false && !isEditPage && (
-        <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="size-4 text-amber-600 shrink-0" />
-            <span>
-              {t('email_banner.message', { email: user.email })}
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleQuickVerify}
-              disabled={quickVerifying}
-              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition-colors flex items-center gap-1 shadow-2xs disabled:opacity-50"
-              title="メールサーバー設定不要でワンクリックで認証済みにします"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>今すぐ認証完了（メール不要）</span>
-            </button>
-            <Link
-              href="/verify-email"
-              className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-medium transition-colors"
-            >
-              {t('email_banner.verify_button')}
-            </Link>
-            <button
-              type="button"
-              onClick={handleResend}
-              disabled={resending}
-              className="px-2.5 py-1 bg-white hover:bg-amber-100/60 text-amber-800 border border-amber-300 rounded-lg font-medium transition-colors disabled:opacity-50"
-            >
-              {resending ? t('email_banner.resending') : t('email_banner.resend_button')}
-            </button>
-            {resendStatus && (
-              <span className="text-amber-700 font-mono text-[11px] truncate max-w-xs">
-                {resendStatus.startsWith('http') ? (
-                  <Link href={resendStatus} className="underline text-blue-600 font-bold ml-1">
-                    {t('email_banner.quick_link')}
-                  </Link>
-                ) : (
-                  resendStatus
-                )}
-              </span>
-            )}
-          </div>
-        </div>
       )}
 
       {isEditPage ? (

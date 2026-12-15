@@ -157,14 +157,6 @@ export function CommandPalette({
             type: 'action',
             snippet: 'アカウントにログインして編集権限を確認',
             href: '/login',
-          },
-          {
-            id: 'action-register',
-            title: 'アカウント作成 (無料)',
-            slug: 'register',
-            type: 'action',
-            snippet: '新規登録して自分専用のWikiサイトを作成',
-            href: '/register',
           }
         );
       }
