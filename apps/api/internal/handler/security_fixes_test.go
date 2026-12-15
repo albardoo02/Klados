@@ -345,3 +345,57 @@ func TestPasswordLoginIsRootOnly(t *testing.T) {
 		t.Fatal("login must set the HttpOnly session cookie")
 	}
 }
+
+// 後から付与した管理者(admin)ロールは root / オーナーと同じ権限を持つ
+func TestSiteAdminIsTreatedLikeRoot(t *testing.T) {
+	admin := &SiteAccess{Role: model.RoleAdmin, IsMember: true}
+	editor := &SiteAccess{Role: model.RoleEditor, IsMember: true}
+	root := &SiteAccess{Role: model.RoleAdmin, IsRoot: true}
+	if !admin.IsSiteAdmin() || !root.IsSiteAdmin() || editor.IsSiteAdmin() {
+		t.Fatal("only root, owners and admins are site administrators")
+	}
+}
+
+func TestLaterGrantedAdminCanManageSite(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	uniq := uuid.New().String()[:8]
+	owner := model.User{Email: "o" + uniq + "@example.com", Username: "o" + uniq}
+	admin := model.User{Email: "a" + uniq + "@example.com", Username: "a" + uniq}
+	editor := model.User{Email: "e" + uniq + "@example.com", Username: "e" + uniq}
+	db.Create(&owner)
+	db.Create(&admin)
+	db.Create(&editor)
+	site := model.Site{UserID: owner.ID, Slug: "adm-" + uniq, Title: "Admin", IsPublic: true}
+	db.Create(&site)
+	db.Create(&model.SiteMember{SiteID: site.ID, UserID: admin.ID, Role: model.RoleAdmin})
+	db.Create(&model.SiteMember{SiteID: site.ID, UserID: editor.ID, Role: model.RoleEditor})
+
+	access := ResolveSiteAccess(db, &site, admin.ID)
+	if !access.IsSiteAdmin() || access.Permissions != RolePermissions(model.RoleOwner, nil) {
+		t.Fatalf("admin must get root-equivalent permissions: %+v", access)
+	}
+
+	siteH := &SiteHandler{DB: db, JWTSecret: testJWTSecret}
+	r := gin.New()
+	r.Use(middleware.Auth(testJWTSecret, db))
+	r.GET("/v1/sites", siteH.List)
+	r.DELETE("/v1/sites/:id", siteH.Delete)
+	do := func(method, path string, u model.User) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+signTestToken(t, u))
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	if w := do(http.MethodGet, "/v1/sites", admin); !strings.Contains(w.Body.String(), `"is_owner":true`) {
+		t.Fatalf("admin should see the site as manageable: %s", w.Body.String())
+	}
+	if w := do(http.MethodDelete, "/v1/sites/"+site.ID.String(), editor); w.Code != http.StatusForbidden {
+		t.Fatalf("editor must not delete the site, got %d", w.Code)
+	}
+	if w := do(http.MethodDelete, "/v1/sites/"+site.ID.String(), admin); w.Code != http.StatusOK {
+		t.Fatalf("admin should delete the site like root, got %d: %s", w.Code, w.Body.String())
+	}
+}

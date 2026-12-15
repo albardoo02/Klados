@@ -68,6 +68,9 @@ export default function DashboardPage() {
   };
 
   const roleBadge = (site: Site) => {
+    if (site.role === 'admin') {
+      return t('dashboard.badge_admin');
+    }
     if (site.is_owner === false) {
       const roleLabel =
         site.role === 'admin' ? t('dashboard.badge_admin') :

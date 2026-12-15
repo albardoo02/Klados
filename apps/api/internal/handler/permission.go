@@ -42,6 +42,12 @@ type SiteAccess struct {
 	Permissions model.SitePermissions
 }
 
+// IsSiteAdmin はサイトを root と同等に管理できるか。
+// オーナーだけでなく、後から管理者(admin)ロールを付与されたメンバーも同じ扱いにする。
+func (a *SiteAccess) IsSiteAdmin() bool {
+	return a != nil && (a.IsRoot || a.IsOwner || a.Role == model.RoleOwner || a.Role == model.RoleAdmin)
+}
+
 // HasAccess はサイトに何らかのロールを持つか
 func (a *SiteAccess) HasAccess() bool {
 	return a != nil && a.Role != ""
@@ -146,7 +152,7 @@ func ResolveSiteAccess(db *gorm.DB, site *model.Site, userID uuid.UUID) *SiteAcc
 		}
 	}
 
-	if access.Role == model.RoleOwner || access.IsRoot {
+	if access.IsSiteAdmin() {
 		access.Permissions = RolePermissions(model.RoleOwner, nil)
 	} else if access.Role != "" {
 		access.Permissions = RolePermissions(access.Role, nil)

@@ -685,7 +685,13 @@ export default function SitePageClient() {
   // 2. ログインユーザーの場合、バックエンドから返された can_edit / can_manage_settings / role / permissions を判定
   // 3. または、サイトのオーナー (site.user_id === user.id) であれば編集可能
   // 4. システム管理者 (user.is_root) は無条件で全サイト編集可能
-  const isOwner = !isGuest && (Boolean(user?.is_root) || Boolean(site.is_owner) || (!!site.user_id && site.user_id === user?.id));
+  // 5. 後から管理者(admin)ロールを付与されたメンバーも root / オーナーと同じ扱い
+  const isOwner =
+    !isGuest &&
+    (Boolean(user?.is_root) ||
+      Boolean(site.is_owner) ||
+      site.role === 'admin' ||
+      (!!site.user_id && site.user_id === user?.id));
   const hasRoleEdit =
     site.role === 'owner' ||
     site.role === 'admin' ||

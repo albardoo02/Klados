@@ -98,16 +98,31 @@ func (h *SiteHandler) List(c *gin.Context) {
 		})
 	}
 
+	// 同じサイトに複数のメンバー行があっても最上位のロールで1件にまとめる
+	bestMember := make(map[uuid.UUID]model.SiteMember)
+	var memberOrder []uuid.UUID
 	for _, m := range memberRecords {
-		if !siteMap[m.SiteID] && m.Site.ID != uuid.Nil {
-			siteMap[m.SiteID] = true
-			m.Site.Settings = RedactSiteSettings(m.Site.Settings)
-			results = append(results, SiteResponseItem{
-				Site:    m.Site,
-				Role:    m.Role,
-				IsOwner: false,
-			})
+		if siteMap[m.SiteID] || m.Site.ID == uuid.Nil {
+			continue
 		}
+		cur, seen := bestMember[m.SiteID]
+		if !seen {
+			memberOrder = append(memberOrder, m.SiteID)
+		}
+		if !seen || roleRank[m.Role] > roleRank[cur.Role] {
+			bestMember[m.SiteID] = m
+		}
+	}
+	for _, id := range memberOrder {
+		m := bestMember[id]
+		m.Site.Settings = RedactSiteSettings(m.Site.Settings)
+		// 後から管理者ロールを付与されたメンバーは root / オーナーと同じ扱い
+		isAdmin := m.Role == model.RoleAdmin || m.Role == model.RoleOwner
+		results = append(results, SiteResponseItem{
+			Site:    m.Site,
+			Role:    m.Role,
+			IsOwner: isAdmin,
+		})
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": results})
@@ -210,7 +225,7 @@ func (h *SiteHandler) Get(c *gin.Context) {
 			"created_at":    site.CreatedAt,
 			"updated_at":    site.UpdatedAt,
 			"role":          access.Role,
-			"is_owner":      access.IsOwner || access.IsRoot,
+			"is_owner":      access.IsSiteAdmin(),
 			"permissions":   access.Permissions,
 		},
 	})
@@ -314,17 +329,24 @@ func (h *SiteHandler) Delete(c *gin.Context) {
 	userID := c.GetString("user_id")
 	id := c.Param("id")
 
-	var currentUser model.User
-	_ = h.DB.Where("id = ?", userID).First(&currentUser)
-
-	var result *gorm.DB
-	if currentUser.IsRoot {
-		result = h.DB.Where("id = ?", id).Delete(&model.Site{})
-	} else {
-		result = h.DB.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Site{})
-	}
-	if result.RowsAffected == 0 {
+	site, err := findSiteByRef(h.DB, id)
+	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "site not found"})
+		return
+	}
+	uid, _ := uuid.Parse(userID)
+	access := ResolveSiteAccess(h.DB, site, uid)
+	if !access.HasAccess() {
+		c.JSON(http.StatusNotFound, gin.H{"error": "site not found"})
+		return
+	}
+	// root・オーナー・管理者(admin)ロールのメンバーは同じくサイトを削除できる
+	if !access.IsSiteAdmin() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "サイトを削除できるのは管理者のみです"})
+		return
+	}
+	if err := h.DB.Delete(site).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "サイトの削除に失敗しました"})
 		return
 	}
 
@@ -369,7 +391,7 @@ func (h *SiteHandler) GetBySlug(c *gin.Context) {
 						viewable = append(viewable, model.PageStatusPrivate)
 					}
 					role = string(access.Role)
-					isOwner = access.IsOwner || access.IsRoot
+					isOwner = access.IsSiteAdmin()
 					canEdit = access.Can(PermEditPages) || access.Can(PermManageSettings)
 					canManageSettings = access.Can(PermManageSettings)
 					perms = access.Permissions
