@@ -45,6 +45,7 @@ klados import legacy -media site-media-export.zip -out ./import site-export.zip
 | `[[:File:x.pdf\|資料]]` | `[資料](media/x.pdf)` |
 | `[文字]{color:red; bg:#fff; u}` | `:span[文字]{color="red" bg="#fff" underline}` |
 | `![](klados-media:ID)` | `![](media/<name>)` |
+| `:::info タイトル` … `:::` | `:::note[タイトル]{type="note"}` … `:::` |
 
 ## 開発
 

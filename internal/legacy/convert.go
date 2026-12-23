@@ -45,7 +45,14 @@ var (
 	attrUnderRe  = regexp.MustCompile(`(?i)(?:^|[\s;])(?:u|underline)(?:[\s;]|$)`)
 	safeColorRe  = regexp.MustCompile(`^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([0-9,\s.%]+\)|hsla?\([0-9,\s.%]+\))$`)
 	sizeRe       = regexp.MustCompile(`^(\d*)(?:x(\d+))?px$`)
+	calloutRe    = regexp.MustCompile(`(?im)^:::(info|note|tip|warning|important|caution|danger)\b[ \t]*([^\n]*)$`)
+	mathBlockRe  = regexp.MustCompile(`(?m)^[ \t]*\$\$`)
 )
+
+var calloutTypes = map[string]string{
+	"info": "note", "note": "note", "tip": "tip", "warning": "warning",
+	"important": "important", "caution": "caution", "danger": "caution",
+}
 
 var namedColors = map[string]bool{
 	"red": true, "blue": true, "green": true, "yellow": true, "purple": true, "pink": true,
@@ -85,6 +92,16 @@ func (c *converter) segment(text string, startLine int) string {
 	lineAt := func(s string, off int) int { return startLine + strings.Count(s[:off], "\n") }
 
 	// どの置換も改行の数を変えないので、各段階で求めた行番号は元の文書と一致する
+	text = replaceAll(calloutRe, text, func(sub []string, _ int) string {
+		out := ":::note"
+		if title := strings.TrimSpace(sub[2]); title != "" {
+			out += "[" + strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`).Replace(title) + "]"
+		}
+		return out + `{type="` + calloutTypes[strings.ToLower(sub[1])] + `"}`
+	})
+	for _, loc := range mathBlockRe.FindAllStringIndex(text, -1) {
+		c.issue(lineAt(text, loc[0]), "math", strings.SplitN(text[loc[0]:], "\n", 2)[0], "数式（KaTeX）にはまだ対応していません")
+	}
 	text = replaceAll(categoryRe, text, func(sub []string, _ int) string {
 		c.addCategory(sub[1])
 		return marker

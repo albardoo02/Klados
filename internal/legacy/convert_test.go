@@ -143,3 +143,14 @@ func TestConvertDocumentGitHubExportAndFallbacks(t *testing.T) {
 		t.Errorf("title = %q", doc.Meta.Title)
 	}
 }
+
+func TestConvertBodyCallouts(t *testing.T) {
+	res := ConvertBody(":::info ヒント\n本文\n:::\n:::danger\nx\n:::\n\n$$\na^2\n$$\n", nil)
+	want := ":::note[ヒント]{type=\"note\"}\n本文\n:::\n:::note{type=\"caution\"}\nx\n:::\n\n$$\na^2\n$$\n"
+	if res.Body != want {
+		t.Errorf("got  %q\nwant %q", res.Body, want)
+	}
+	if len(res.Issues) != 2 || res.Issues[0].Code != "math" || res.Issues[0].Line != 8 {
+		t.Errorf("issues = %+v", res.Issues)
+	}
+}
