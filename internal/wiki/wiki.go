@@ -94,6 +94,7 @@ type meta struct {
 	Type        string
 	Description string
 	Date        time.Time
+	Layout      string
 }
 
 func parseMeta(fm string) (meta, error) {
@@ -121,6 +122,9 @@ func parseMeta(fm string) (meta, error) {
 	}
 	if v, ok := raw["type"].(string); ok {
 		m.Type = strings.ToLower(strings.TrimSpace(v))
+	}
+	if v, ok := raw["layout"].(string); ok {
+		m.Layout = strings.ToLower(strings.TrimSpace(v))
 	}
 	if v, ok := raw["description"].(string); ok {
 		m.Description = strings.Join(strings.Fields(v), " ")
@@ -154,6 +158,13 @@ func parseMeta(fm string) (meta, error) {
 		}
 	}
 	return m, nil
+}
+
+// Landing は、題や目次を出さずに全幅で見せるページ（frontmatter の layout: landing）かを返す
+func (p *Page) Landing() bool {
+	doc, _ := markup.Parse(p.Source)
+	m, err := parseMeta(doc.Frontmatter)
+	return err == nil && m.Layout == "landing"
 }
 
 // querier は *sql.DB と *sql.Tx の共通部分

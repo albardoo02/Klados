@@ -33,6 +33,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, code int
 
 func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 	st := wiki.Settings{
+		Kind:  r.PostFormValue("kind"),
 		Title: r.PostFormValue("title"), Description: r.PostFormValue("description"), Font: r.PostFormValue("font"),
 		Logo: r.PostFormValue("logo"), ShareImage: r.PostFormValue("share_image"),
 	}

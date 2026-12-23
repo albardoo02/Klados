@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja"{{with .Site.Font}} data-font="{{.}}"{{end}}>
+<html lang="ja"{{if .IsSite}} class="is-site"{{end}}{{with .Site.Font}} data-font="{{.}}"{{end}}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -31,14 +31,15 @@
 <body>
 <header class="site-header">
   <div class="site-header-in">
-    {{- if not .Locked}}
+    {{- if and (not .Locked) (or (not .IsSite) .Nav)}}
     <button type="button" class="icon-button nav-toggle" data-action="nav" aria-label="メニュー" aria-expanded="false">☰</button>
     {{- end}}
     <a class="site-brand" href="/">
       <img src="{{if and .Site.Logo (not .Locked)}}/media/{{esc .Site.Logo}}{{else}}{{asset "icon.svg"}}{{end}}" alt="" width="32" height="32">
-      <span><span class="site-title">{{.SiteTitle}}</span>{{if and .Site.Description (not .Locked)}}<span class="site-desc">{{.Site.Description}}</span>{{end}}</span>
+      <span><span class="site-title">{{.SiteTitle}}</span>{{if and .Site.Description (not .Locked) (not .IsSite)}}<span class="site-desc">{{.Site.Description}}</span>{{end}}</span>
     </a>
-    {{- if not .Locked}}
+    {{- with .Nav}}<nav class="site-nav" aria-label="メニュー">{{.}}</nav>{{end}}
+    {{- if and (not .Locked) (or (not .IsSite) .User)}}
     <form class="site-search" action="/special/search" method="get" role="search">
       <input type="search" name="q" value="{{.Query}}" placeholder="検索（Ctrl+K）" aria-label="ページを探す">
       <input type="hidden" name="go" value="1">
@@ -54,7 +55,12 @@
           <a href="/special/media">メディア</a>
           {{- if .User.IsAdmin}}
           <a href="/special/settings">サイトの設定</a>
-          <a href="/special/menu">左メニューを編集</a>
+          <a href="/special/menu">メニューを編集</a>
+          {{- if .IsSite}}
+          <a href="/special/all">すべてのページ</a>
+          <a href="/special/posts">記事</a>
+          <a href="{{actionURL "edit" "Klados:Footer"}}">フッターを編集</a>
+          {{- end}}
           <a href="/special/users">利用者</a>
           <a href="/special/logins">ログイン方法</a>
           <a href="/special/webhooks">通知</a>
@@ -64,14 +70,14 @@
           <form action="/logout" method="post"><button>ログアウト</button></form>
         </div>
       </details>
-      {{- else}}
+      {{- else if not .IsSite}}
       <a class="pill" href="/login">ログイン</a>
       {{- end}}
     </nav>
   </div>
 </header>
-<div class="site-body">
-  {{- if not .Locked}}
+<div class="site-body{{if .Landing}} landing{{end}}{{if .Wide}} wide{{end}}">
+  {{- if and (not .Locked) (not .IsSite) (not .Wide)}}
   <aside class="site-side" aria-label="メニュー">
     {{if .Sidebar}}<nav class="side-tree">{{.Sidebar}}</nav>{{end}}
     <nav class="side-tools">
@@ -93,8 +99,9 @@
 {{template "main" .}}
   </main>
 </div>
-{{- if not .Locked}}
-<footer class="site-foot"><span>{{.SiteTitle}}</span><span>Powered by <a href="https://github.com/albardoo02/Klados">Klados</a></span></footer>
+{{- if and (not .Locked) (not .Wide)}}
+{{- with .Footer}}<div class="site-footer"><div class="content">{{.}}</div></div>{{end}}
+<footer class="site-foot"><span>{{.SiteTitle}}</span><span>{{if and .IsSite (not .User)}}<a href="/login">ログイン</a> ・ {{end}}Powered by <a href="https://github.com/albardoo02/Klados">Klados</a></span></footer>
 {{- end}}
 </body>
 </html>
@@ -102,6 +109,7 @@
 <nav class="page-tabs" aria-label="ページの操作">
   {{- if .Exists}}<a href="{{pageURL .Slug}}"{{if eq .Active "view"}} class="on"{{end}}>閲覧</a>{{end}}
   {{- if .User}}<a href="{{actionURL "edit" .Slug}}"{{if eq .Active "edit"}} class="on"{{end}}>{{if .Exists}}編集{{else}}作成{{end}}</a>
+  <a href="{{actionURL "blocks" .Slug}}"{{if eq .Active "blocks"}} class="on"{{end}}>ブロックで編集</a>
   {{- else if .Exists}}<a href="{{actionURL "source" .Slug}}"{{if eq .Active "source"}} class="on"{{end}}>ソース</a>{{end}}
   {{- if .Exists}}<a href="{{actionURL "history" .Slug}}"{{if eq .Active "history"}} class="on"{{end}}>履歴</a>
   <details class="menu">

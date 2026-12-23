@@ -204,7 +204,7 @@ type menuData struct {
 	Saved    bool
 }
 
-const newMenuHead = "---\ntitle: 左メニュー\n---\n\n"
+const newMenuHead = "---\ntitle: メニュー\n---\n\n"
 
 func (s *Server) menuForm(w http.ResponseWriter, r *http.Request) {
 	if err := s.svc.CanEdit(r.Context(), userFrom(r), SidebarPage); err != nil {
@@ -239,7 +239,7 @@ func (s *Server) renderMenu(w http.ResponseWriter, r *http.Request, code int, d 
 		s.fail(w, r, err)
 		return
 	}
-	s.render(w, r, code, "menu", "左メニューの編集", d)
+	s.render(w, r, code, "menu", "メニューの編集", d)
 }
 
 func (s *Server) menuSave(w http.ResponseWriter, r *http.Request) {
@@ -277,15 +277,15 @@ func (s *Server) menuSave(w http.ResponseWriter, r *http.Request) {
 	if page != nil {
 		if base != page.RevisionID {
 			base = page.RevisionID
-			again(http.StatusConflict, "編集中に、ほかの人が左メニューを変えました。このまま保存すると、その変更を上書きします。")
+			again(http.StatusConflict, "編集中に、ほかの人がメニューを変えました。このまま保存すると、その変更を上書きします。")
 			return
 		}
 		doc, _ := markup.Parse(page.Source)
 		head = doc.Frontmatter
 	}
-	if _, err := s.svc.Save(r.Context(), wiki.SaveInput{Slug: SidebarPage, Source: head + body, Summary: "左メニューを編集", User: userFrom(r), BaseRevision: base}); err != nil {
+	if _, err := s.svc.Save(r.Context(), wiki.SaveInput{Slug: SidebarPage, Source: head + body, Summary: "メニューを編集", User: userFrom(r), BaseRevision: base}); err != nil {
 		if errors.Is(err, wiki.ErrConflict) {
-			again(http.StatusConflict, "編集中に、ほかの人が左メニューを変えました。もう一度保存してください。")
+			again(http.StatusConflict, "編集中に、ほかの人がメニューを変えました。もう一度保存してください。")
 			return
 		}
 		s.fail(w, r, err)

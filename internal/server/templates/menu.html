@@ -1,12 +1,12 @@
 {{define "main"}}{{with .Data}}
-<h1>左メニューの編集</h1>
+<h1>メニューの編集</h1>
 {{- if .Saved}}<p class="notice">保存しました。</p>{{end}}
 {{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{- if .Fallback}}
-<p class="notice">今の左メニューには、この画面で表せない書き方（段落や太字など）が含まれています。内容を失わないよう、ここでは編集できません。</p>
+<p class="notice">今のメニューには、この画面で表せない書き方（段落や太字など）が含まれています。内容を失わないよう、ここでは編集できません。</p>
 <p><a class="button" href="{{actionURL "edit" "Klados:Sidebar"}}">Markdown で編集する</a></p>
 {{- else}}
-<p class="meta">⠿ をつかんで並べ替えます。→ で 1 つ上の項目の中に入れると、開閉できるようになります。<a href="{{actionURL "edit" "Klados:Sidebar"}}">Markdown で編集する</a></p>
+<p class="meta">⠿ をつかんで並べ替えます。→ で 1 つ上の項目の中に入れると、開閉できるようになります。{{if $.IsSite}}サイトでは、横に並んだメニューになります。{{end}}<a href="{{actionURL "edit" "Klados:Sidebar"}}">Markdown で編集する</a></p>
 <noscript><p class="error">この画面には JavaScript が要ります。</p></noscript>
 <form class="menu-editor" method="post" action="/special/menu" data-menu="{{json .Sections}}">
   <input type="hidden" name="menu"><input type="hidden" name="base_revision" value="{{.Base}}">

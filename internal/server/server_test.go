@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"html/template"
@@ -541,7 +542,7 @@ func TestShortURL(t *testing.T) {
 	}
 	for path, want := range map[string]string{
 		"/life-town": "/wiki/life-town", "/" + url.PathEscape("技") + "/" + url.PathEscape("炎 上"): wiki.URL("技/炎 上"),
-		"/secret": "", "/nothing": "", "/robots.txt": "", "/a%23b": "",
+		"/secret": "", "/nothing": "", "/a%23b": "",
 	} {
 		res, _ := anon.get(path)
 		if want == "" {
@@ -781,4 +782,140 @@ func TestMenuEditor(t *testing.T) {
 	if p, _ = svc.Page(ctx, SidebarPage); !strings.HasPrefix(p.Source, "---\ntitle: 独自\n---\n") || !strings.HasSuffix(p.Source, "- y\n") {
 		t.Errorf("frontmatter:\n%s", p.Source)
 	}
+}
+
+func TestShortPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/wiki/index": "/", "/wiki/about": "/about", "/wiki/a/b?redirect=no": "/a/b?redirect=no", "/wiki/index#x": "/#x", "/wiki/index?from=a": "/?from=a", "/wiki/index2": "/index2",
+		"/wiki/special/x": "/wiki/special/x", "/wiki/login": "/wiki/login", "/wiki/login?x": "/wiki/login?x", "/wiki/special%2Fx": "/special%2Fx", "/media/a.png": "/media/a.png", "/wiki/": "/wiki/",
+		"/wiki/" + url.PathEscape("技/炎"): "/" + url.PathEscape("技/炎"),
+	} {
+		if got := shortPath(in); got != want {
+			t.Errorf("shortPath(%s) = %s, want %s", in, got, want)
+		}
+	}
+	in := `<a href="/wiki/a"><meta content="https://e.com/wiki/a"> href=&#34;/wiki/a&#34; <a href="https://other.com/x/wiki/a">`
+	want := `<a href="/a"><meta content="https://e.com/a"> href=&#34;/wiki/a&#34; <a href="https://other.com/x/wiki/a">`
+	if got := shortenLinks(in); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestSiteMode(t *testing.T) {
+	admin, anon, svc := newTestServerWith(t, Options{SiteTitle: "工房", BaseURL: "https://example.com"})
+	ctx := context.Background()
+	for slug, src := range map[string]string{
+		"index": "---\ntitle: 表紙\nlayout: landing\n---\n[[about]] [[login]]\n", "about": "---\ntitle: 案内\n---\n本文\n", "login": "同じ名前のページ\n",
+		"旧": "---\nredirect: about\n---\n", "秘密": "---\ndraft: true\n---\n内緒\n", SidebarPage: "- [[about|案内]]\n\n## もっと\n\n- [[index]]\n", FooterPage: "足元 [[about]]\n",
+	} {
+		if _, err := svc.Save(ctx, wiki.SaveInput{Slug: slug, Source: src, UserName: "t"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, _ := anon.get("/")
+	if res.Header.Get("Location") != "/wiki/index" {
+		t.Errorf("wiki mode: %s", res.Header.Get("Location"))
+	}
+	if err := svc.SaveSettings(ctx, wiki.Settings{Kind: "site"}); err != nil {
+		t.Fatal(err)
+	}
+	res, body := anon.get("/")
+	expect(t, res, http.StatusOK)
+	for _, want := range []string{`<link rel="canonical" href="https://example.com/">`, `class="site-nav"`, "<summary>もっと</summary>", `<a class="wikilink" href="/about">`, `href="/wiki/login"`, "足元", `class="site-body landing"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s in\n%s", want, body)
+		}
+	}
+	for _, no := range []string{`class="page-title"`, "/history/", "/edit/", "/special/recent", "<aside", `href="/wiki/about`} {
+		if strings.Contains(body, no) {
+			t.Errorf("site shows %s to visitors", no)
+		}
+	}
+	res, body = anon.get("/about")
+	expect(t, res, http.StatusOK)
+	if !strings.Contains(body, "案内</h1>") || strings.Contains(body, "更新日") || !strings.Contains(body, `aria-current="page"`) {
+		t.Errorf("page:\n%s", body)
+	}
+	for from, to := range map[string]string{"/wiki/about": "/about", "/wiki/about?a=1": "/about?a=1", "/wiki/index": "/", "/index": "/", "/a%20b": "/a_b", "/" + url.PathEscape("旧"): "/about?from=" + url.QueryEscape("旧")} {
+		res, _ = anon.get(from)
+		expect(t, res, http.StatusFound)
+		if got := res.Header.Get("Location"); got != to {
+			t.Errorf("%s -> %s, want %s", from, got, to)
+		}
+	}
+	res, body = anon.get("/wiki/login")
+	expect(t, res, http.StatusOK)
+	if !strings.Contains(body, "同じ名前のページ") {
+		t.Error("a page with a reserved name is not reachable")
+	}
+	for _, p := range []string{"/" + url.PathEscape("秘密"), "/nothing", "/history/about", "/source/about", "/revision/1", "/diff/1", "/special/recent", "/special/all", "/special/wanted", "/special/categories", "/special/random"} {
+		res, body = anon.get(p)
+		if res.StatusCode != http.StatusNotFound || strings.Contains(body, "内緒") {
+			t.Errorf("%s: %d", p, res.StatusCode)
+		}
+	}
+	if _, body = anon.get("/sitemap.xml"); !strings.Contains(body, "<loc>https://example.com/about</loc>") || strings.Contains(body, "Klados") || strings.Contains(body, url.PathEscape("秘密")) {
+		t.Errorf("sitemap:\n%s", body)
+	}
+	if _, body = anon.get("/robots.txt"); !strings.Contains(body, "Sitemap: https://example.com/sitemap.xml") {
+		t.Errorf("robots:\n%s", body)
+	}
+	admin.login()
+	res, body = admin.get("/about")
+	expect(t, res, http.StatusOK)
+	if !strings.Contains(body, "/blocks/about") || !strings.Contains(body, "/history/about") {
+		t.Errorf("editors have no tools:\n%s", body)
+	}
+	res, _ = admin.post("/edit/about", url.Values{"source": {"変更\n"}})
+	expect(t, res, http.StatusSeeOther)
+	if res.Header.Get("Location") != "/about" {
+		t.Errorf("after saving: %s", res.Header.Get("Location"))
+	}
+}
+
+func TestBlockEditor(t *testing.T) {
+	admin, anon, svc := newTestServer(t)
+	if _, err := svc.Save(context.Background(), wiki.SaveInput{Slug: "a", Source: "一\n\n::nope\n\n:::section\n</script><b>x</b>\n:::\n", UserName: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := anon.get("/blocks/a")
+	expect(t, res, http.StatusSeeOther)
+	res, _ = anon.post("/blocks-render", url.Values{})
+	expect(t, res, http.StatusSeeOther)
+	admin.login()
+	for _, p := range []string{"/blocks/a", "/blocks/new"} {
+		res, body := admin.get(p)
+		expect(t, res, http.StatusOK)
+		if !strings.Contains(body, "data-view=") || strings.Contains(body, "</script><b>") {
+			t.Errorf("%s:\n%s", p, body)
+		}
+	}
+	send := func(body string) (int, map[string]any) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", admin.base+"/blocks-render", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := admin.c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, out
+	}
+	code, out := send(`{"head":"","meta":{"title":"T","landing":true},"nodes":[{"text":"<script>x</script>安全"},{"name":"hero","container":true,"attrs":[{"key":"image","value":"javascript:alert(1)"}],"children":[]}]}`)
+	html, _ := out["html"].(string)
+	if code != 200 || strings.Contains(html, "<script") || strings.Contains(html, "javascript:") || !strings.Contains(html, `data-id="1"`) || !strings.HasPrefix(out["source"].(string), "---\ntitle: T\nlayout: landing\n---\n") {
+		t.Errorf("render %d: %v", code, out)
+	}
+	for _, bad := range []string{`{`, `{"nodes":[{"name":"a b"}]}`, `{"nodes":[{"name":"a","attrs":[{"key":"x}\n:::"}]}]}`, `{"nodes":[` + strings.Repeat(`{"name":"section","container":true,"children":[`, 40) + strings.Repeat(`]}`, 40) + `]}`, `{"head":"---\n: :\n  - x: [\n---\n","nodes":[]}`} {
+		if code, _ := send(bad); code < 400 || code >= 500 {
+			t.Errorf("%.60s: %d", bad, code)
+		}
+	}
+	// 記法の注意があっても、ブロックの編集画面からの保存はページへ戻る
+	res, _ = admin.post("/edit/a", url.Values{"source": {"::nope\n"}, "from": {"blocks"}, "base_revision": {"1"}})
+	expect(t, res, http.StatusSeeOther)
 }

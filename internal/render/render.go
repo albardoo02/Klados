@@ -74,6 +74,7 @@ func New(opts Options) *Renderer {
 		goldmark.WithRendererOptions(ghtml.WithUnsafe()),
 	)
 	registerBuiltins(r)
+	describeBuiltins(r)
 	return r
 }
 
@@ -84,6 +85,7 @@ func (defaultLinks) Resolve(target string) (string, bool) { return "/wiki/" + es
 // state は 1 回の描画の作業領域
 type state struct {
 	r        *Renderer
+	marks    map[markup.Node]string // 編集画面で部品に付ける印。普段は nil
 	links    Links
 	ids      *headingIDs
 	parsed   map[*markup.Markdown]ast.Node
@@ -98,10 +100,14 @@ func (r *Renderer) Render(doc *markup.Document) Result { return r.RenderWith(doc
 
 // RenderWith は Wiki リンクの解決方法を指定して描画する（保存中のトランザクションから引くときなど）
 func (r *Renderer) RenderWith(doc *markup.Document, links Links) Result {
+	return r.render(doc, links, nil)
+}
+
+func (r *Renderer) render(doc *markup.Document, links Links, marks map[markup.Node]string) Result {
 	if links == nil {
 		links = r.opts.Links
 	}
-	st := &state{r: r, links: links, ids: newHeadingIDs(), parsed: map[*markup.Markdown]ast.Node{}, seen: map[string]bool{}}
+	st := &state{marks: marks, r: r, links: links, ids: newHeadingIDs(), parsed: map[*markup.Markdown]ast.Node{}, seen: map[string]bool{}}
 	// 1 周目: Markdown を解析し、見出しとリンクを集める（目次ブロックが全体の見出しを使うため）
 	st.prepare(doc.Body)
 	// 2 周目: 描画
@@ -182,14 +188,19 @@ func (st *state) renderNodes(b *strings.Builder, nodes []markup.Node) {
 				st.issue(t.Line, "Markdown を描画できません: "+err.Error())
 				continue
 			}
-			b.Write(st.r.policy.SanitizeBytes(buf.Bytes()))
+			b.WriteString(st.mark(t, string(st.r.policy.SanitizeBytes(buf.Bytes()))))
 		case *markup.Directive:
-			st.renderDirective(b, t)
+			var one strings.Builder
+			st.renderDirective(&one, t)
+			b.WriteString(st.mark(t, one.String()))
 		}
 	}
 }
 
 func (st *state) renderChildren(nodes []markup.Node) template.HTML {
+	if st.marks != nil && len(nodes) == 0 {
+		return `<div class="be-empty"></div>` // 編集画面で、空の入れ物にも置けるようにする
+	}
 	var b strings.Builder
 	st.renderNodes(&b, nodes)
 	return template.HTML(b.String())

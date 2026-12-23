@@ -44,6 +44,9 @@ klados serve -data ./data -addr :8080 -title "私の Wiki"
 - クライアントシークレット、GitHub のトークン、Webhook の URL は `data/klados.db` に入ります。バックアップも人に見せないでください。
 - 権限の変更は `klados user role -role admin 名前`、削除は `klados user remove 名前` です。
 - 時刻はサーバーのタイムゾーンで表示します。変えるときは環境変数 `TZ=Asia/Tokyo` などを指定してください。
+- **Wiki にも普通のサイトにもなります。**「サイトの設定」で種類を選びます。サイトでは横のメニューと短い URL（`/about`）になり、履歴などは編集者だけに見えます。
+  ページは変わらないので、いつでも切り替えられます。フッターは `Klados:Footer` というページで作ります。
+- ページは「ブロックで編集」で、見た目のまま組み立てられます。保存されるのは Markdown なので、「Markdown で編集」と行き来できます。
 - 左側のメニューは「左メニューを編集」の画面で作ります。中身は `Klados:Sidebar` というページの Markdown（見出しと箇条書き）です。トップページは `index` です。
 
 ## 方針

@@ -1,0 +1,22 @@
+{{define "main"}}{{with .Data}}
+<form class="be" method="post" action="{{actionURL "edit" .Slug}}" data-view="{{json .View}}" data-blocks="{{json .Blocks}}">
+  <input type="hidden" name="from" value="blocks"><input type="hidden" name="source"><input type="hidden" name="base_revision" value="{{.Base}}">
+  <div class="be-bar">
+    <a class="be-back" href="{{if .Exists}}{{pageURL .Slug}}{{else}}/{{end}}">← 戻る</a>
+    <strong class="be-name">{{.Slug}}</strong>
+    <button type="button" class="mini" data-be="undo" title="元に戻す（Ctrl+Z）" aria-label="元に戻す">↶</button>
+    <button type="button" class="mini" data-be="redo" title="やり直す（Ctrl+Shift+Z）" aria-label="やり直す">↷</button>
+    <button type="button" class="mini" data-be="phone" title="スマホの幅で見る" aria-pressed="false">スマホの幅</button>
+    <a href="{{actionURL "edit" .Slug}}">Markdown で編集</a>
+    <span class="toolbar-status" role="status"></span>
+    <input type="text" name="summary" placeholder="変更の要約（任意）" maxlength="200" autocomplete="off">
+    <button type="submit">保存</button>
+  </div>
+  <noscript><p class="error">この画面には JavaScript が要ります。</p></noscript>
+  <div class="be-panes">
+    <div class="be-stage"><div class="be-canvas content" tabindex="-1"></div></div>
+    <aside class="be-side" aria-label="ブロックの設定"></aside>
+  </div>
+</form>
+<script src="{{asset "blocks.js"}}" defer></script>
+{{end}}{{end}}

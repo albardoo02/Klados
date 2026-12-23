@@ -7,8 +7,8 @@
 
   document.addEventListener("click", async (e) => {
     // 開いているメニューは、外側を押したら閉じる
-    for (const m of document.querySelectorAll("details.menu[open]")) if (!m.contains(e.target)) m.open = false;
-    if (root.classList.contains("nav-open") && !e.target.closest(".site-side, [data-action=nav]")) setNav(false);
+    for (const m of document.querySelectorAll("details.menu[open], .site-nav > ul > li > details[open]")) if (!m.contains(e.target)) m.open = false;
+    if (root.classList.contains("nav-open") && !e.target.closest(".site-side, .site-nav, [data-action=nav]")) setNav(false);
 
     const img = e.target.closest(".content img");
     if (img && !img.closest("a") && !img.classList.contains("k-inline-image")) {

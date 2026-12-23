@@ -134,10 +134,11 @@ type postsMark struct {
 }
 
 var postsBlock = &render.Block{
-	Name: "posts",
+	Name:  "posts",
+	Title: "記事の一覧",
 	Attrs: render.Schema{
-		{Name: "category", Kind: render.String},
-		{Name: "limit", Kind: render.Int, Min: 1, Max: 50, Default: "5"},
+		{Name: "category", Title: "カテゴリ（空ならすべて）", Kind: render.String},
+		{Name: "limit", Title: "件数", Kind: render.Int, Min: 1, Max: 50, Default: "5"},
 	},
 	Render: func(c *render.Context) (template.HTML, error) {
 		// encoding/json は < > を < のように書くので、コメントは途中で終わらない

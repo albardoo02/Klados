@@ -81,6 +81,9 @@ func (n *Notifier) add(event string, p *wiki.Page, u *wiki.User, summary string)
 	v := notice{Event: event, Title: p.Title, Page: p.Slug, Summary: summary}
 	if n.base != "" && event != "delete" {
 		v.URL = n.base + wiki.URL(p.Slug)
+		if st, err := n.svc.Settings(context.Background()); err == nil && st.IsSite() {
+			v.URL = n.base + shortPath(wiki.URL(p.Slug))
+		}
 	}
 	if u != nil {
 		v.User = u.Name

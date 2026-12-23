@@ -12,6 +12,7 @@ import (
 
 // Settings は管理画面で変えられるサイトの設定。空の項目は既定の表示になる
 type Settings struct {
+	Kind        string // 空なら Wiki、"site" なら普通のサイト
 	Title       string // サイトの名前
 	Description string // ヘッダーと、共有したときに出る説明
 	Accent      string // 基調の色（#rrggbb）
@@ -20,6 +21,9 @@ type Settings struct {
 	ShareImage  string // メディアの名前。共有したときに出る画像
 }
 
+// IsSite は、Wiki ではなく普通のサイトとして見せるかを返す
+func (st Settings) IsSite() bool { return st.Kind == "site" }
+
 // Fonts は選べる書体
 var Fonts = []string{"", "mono", "serif"}
 
@@ -27,13 +31,14 @@ var accentRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func (st *Settings) fields() map[string]*string {
 	return map[string]*string{
+		"kind":  &st.Kind,
 		"title": &st.Title, "description": &st.Description, "accent": &st.Accent,
 		"font": &st.Font, "logo": &st.Logo, "share_image": &st.ShareImage,
 	}
 }
 
 // SettingKeys は設定の項目名
-var SettingKeys = []string{"title", "description", "accent", "font", "logo", "share_image"}
+var SettingKeys = []string{"kind", "title", "description", "accent", "font", "logo", "share_image"}
 
 // Get は項目の値を返す
 func (st Settings) Get(key string) string {
@@ -85,6 +90,8 @@ func (s *Service) SaveSettings(ctx context.Context, st Settings) error {
 		*p = strings.TrimSpace(*p)
 	}
 	switch {
+	case st.Kind != "" && st.Kind != "site":
+		return SettingsError("知らないサイトの種類です")
 	case utf8.RuneCountInString(st.Title) > 60:
 		return SettingsError("サイトの名前は 60 文字までです")
 	case utf8.RuneCountInString(st.Description) > 200:

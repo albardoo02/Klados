@@ -141,18 +141,20 @@ func (s *Server) Handler() http.Handler {
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheFor(http.FileServerFS(static), 24*time.Hour)))
 
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, wiki.URL(FrontPage), http.StatusFound)
-	})
+	mux.HandleFunc("GET /{$}", s.root)
+	mux.HandleFunc("GET /sitemap.xml", s.sitemap)
+	mux.HandleFunc("GET /robots.txt", s.robots)
 	mux.HandleFunc("GET /wiki/{slug...}", s.view)
 	mux.HandleFunc("GET /{slug...}", s.shortURL)
 	mux.HandleFunc("GET /edit/{slug...}", s.editor(s.editForm))
 	mux.HandleFunc("POST /edit/{slug...}", s.editor(s.editSave))
+	mux.HandleFunc("GET /blocks/{slug...}", s.editor(s.blockEditor))
+	mux.HandleFunc("POST /blocks-render", s.editor(s.blockRender))
 	mux.HandleFunc("POST /preview", s.editor(s.preview))
-	mux.HandleFunc("GET /source/{slug...}", s.source)
-	mux.HandleFunc("GET /history/{slug...}", s.history)
-	mux.HandleFunc("GET /revision/{id}", s.revision)
-	mux.HandleFunc("GET /diff/{id}", s.diff)
+	mux.HandleFunc("GET /source/{slug...}", s.members(s.source))
+	mux.HandleFunc("GET /history/{slug...}", s.members(s.history))
+	mux.HandleFunc("GET /revision/{id}", s.members(s.revision))
+	mux.HandleFunc("GET /diff/{id}", s.members(s.diff))
 	mux.HandleFunc("GET /move/{slug...}", s.editor(s.moveForm))
 	mux.HandleFunc("POST /move/{slug...}", s.editor(s.move))
 	mux.HandleFunc("POST /delete/{slug...}", s.admin(s.delete))
@@ -166,12 +168,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /special/new-post", s.editor(s.newPost))
 	mux.HandleFunc("GET /feed.xml", s.feed)
 
-	mux.HandleFunc("GET /special/recent", s.recent)
-	mux.HandleFunc("GET /special/all", s.all)
-	mux.HandleFunc("GET /special/categories", s.categories)
-	mux.HandleFunc("GET /special/wanted", s.wanted)
+	mux.HandleFunc("GET /special/recent", s.members(s.recent))
+	mux.HandleFunc("GET /special/all", s.members(s.all))
+	mux.HandleFunc("GET /special/categories", s.members(s.categories))
+	mux.HandleFunc("GET /special/wanted", s.members(s.wanted))
 	mux.HandleFunc("GET /special/search", s.search)
-	mux.HandleFunc("GET /special/random", s.random)
+	mux.HandleFunc("GET /special/random", s.members(s.random))
 	mux.HandleFunc("GET /special/settings", s.admin(s.settingsForm))
 	mux.HandleFunc("POST /special/settings", s.admin(s.settingsSave))
 	mux.HandleFunc("GET /special/users", s.admin(s.users))
@@ -314,8 +316,13 @@ type pageData struct {
 	User      *wiki.User
 	Sidebar   template.HTML
 	Query     string
-	Locked    bool // 非公開のサイトをログインせずに見ている（メニューなどを出さない）
-	HasPosts  bool // 公開中の記事がある（記事の一覧と RSS への入口を出す）
+	Locked    bool          // 非公開のサイトをログインせずに見ている（メニューなどを出さない）
+	IsSite    bool          // 普通のサイトとして見せる
+	Nav       template.HTML // サイトのときの横のメニュー
+	Footer    template.HTML // サイトのときのフッター
+	Wide      bool          // 画面いっぱいを使う編集画面。メニューなどを出さない
+	Landing   bool          // 題などを出さず、全幅で見せるページ
+	HasPosts  bool          // 公開中の記事がある（記事の一覧と RSS への入口を出す）
 	Data      any
 }
 
@@ -337,15 +344,29 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 		pd.Style = template.CSS(":root{--accent:" + site.Accent + "}")
 	}
 	pd.Locked = s.opts.Private && pd.User == nil
-	if side, err := s.svc.Page(r.Context(), SidebarPage); err == nil && !pd.Locked {
-		if pd.Sidebar, err = s.svc.Expand(r.Context(), side.HTML); err != nil {
-			s.opts.Logger.Error("サイドバーを表示できません", "err", err)
+	part := func(slug string) template.HTML {
+		p, err := s.svc.Page(r.Context(), slug)
+		if err != nil || pd.Locked || !p.Public() {
+			return ""
 		}
+		h, err := s.svc.Expand(r.Context(), p.HTML)
+		if err != nil {
+			s.opts.Logger.Error("画面の部品を表示できません", "page", slug, "err", err)
+		}
+		return h
 	}
+	current := ""
 	if v, ok := data.(viewData); ok && !pd.Locked {
 		pd.Meta = s.shareMeta(r, site, v)
+		pd.Landing = v.Landing
+		current = wiki.URL(v.Slug)
 	}
-	pd.Sidebar = sidebarTree(pd.Sidebar, currentURL(r))
+	_, pd.Wide = data.(blockEditData)
+	if pd.IsSite = site.IsSite(); pd.IsSite {
+		pd.Nav, pd.Footer = navTree(part(SidebarPage), current), part(FooterPage)
+	} else {
+		pd.Sidebar = sidebarTree(part(SidebarPage), current)
+	}
 	if !pd.Locked {
 		posts, err := s.svc.Posts(r.Context(), wiki.PostQuery{Limit: 1})
 		if err != nil {
@@ -361,20 +382,11 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(b.String()))
-}
-
-// currentURL は見ているページの正規の URL を返す。ページの表示でなければ空
-func currentURL(r *http.Request) string {
-	rest, ok := strings.CutPrefix(r.URL.Path, "/wiki/")
-	if !ok {
-		return ""
+	out := b.String()
+	if pd.IsSite {
+		out = shortenLinks(out)
 	}
-	slug, err := wiki.NormalizeSlug(rest)
-	if err != nil {
-		return ""
-	}
-	return wiki.URL(slug)
+	_, _ = w.Write([]byte(out))
 }
 
 // shareMeta は SNS などで共有したときに出る情報

@@ -4,6 +4,10 @@
 {{- if .Saved}}<p class="notice">保存しました。</p>{{end}}
 {{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
 <form class="form" method="post" action="/special/settings">
+  <fieldset class="kinds"><legend>サイトの種類</legend>
+    <label class="check"><input type="radio" name="kind" value=""{{if not .IsSite}} checked{{end}}> <span><b>Wiki</b><br><small>左メニュー、履歴、リンク元などを読む人にも見せます</small></span></label>
+    <label class="check"><input type="radio" name="kind" value="site"{{if .IsSite}} checked{{end}}> <span><b>普通のサイト</b><br><small>横のメニューと短い URL（/about）を使い、履歴などは編集者だけに見せます</small></span></label>
+  </fieldset>
   <label>サイトの名前 <input type="text" name="title" autocomplete="off" data-1p-ignore value="{{.Title}}" maxlength="60" placeholder="{{.DefaultTitle}}"></label>
   <label>説明 <input type="text" name="description" value="{{.Description}}" maxlength="200"></label>
   <label>書体
@@ -22,5 +26,5 @@
   <label data-pick>共有したときに出る画像（横 1200 × 縦 630 くらい） <input type="text" name="share_image" value="{{.ShareImage}}" autocomplete="off" data-1p-ignore placeholder="メディアにある画像の名前"></label>
   <button type="submit">保存</button>
 </form>
-<p class="meta"><a href="/special/menu">左メニューを編集する</a></p>
+<p class="meta"><a href="/special/menu">メニューを編集する</a>{{if .IsSite}} ・ <a href="{{actionURL "edit" "Klados:Footer"}}">フッターを編集する</a>{{end}}</p>
 {{end}}{{end}}

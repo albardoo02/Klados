@@ -1,11 +1,17 @@
 {{define "main"}}{{with .Data}}
-{{template "tabs" (tabs $.User .Slug "view" .Exists)}}
+{{if or $.User (not $.IsSite)}}{{template "tabs" (tabs $.User .Slug "view" .Exists)}}{{end}}
+{{- if not .Landing}}
+{{- if not $.IsSite}}
 <nav class="crumbs" aria-label="現在の位置"><a href="/">{{$.SiteTitle}}</a>{{range crumbs .Slug}} <span>›</span> <a href="{{pageURL .}}">{{.}}</a>{{end}} <span>›</span> <span>{{if .Page}}{{.Page.Title}}{{else}}{{.Slug}}{{end}}</span></nav>
-<h1 class="page-title">{{if .Page}}{{.Page.Title}}{{else}}{{.Slug}}{{end}}</h1>
-{{- if .Page}}
-<p class="page-meta">{{if .Page.IsPost}}<span>公開日: <time datetime="{{day .Page.PublishAt}}">{{day .Page.PublishAt}}</time></span>{{end}}<span>更新日: <a href="{{actionURL "history" .Slug}}">{{date .Page.UpdatedAt}}</a></span>{{with .Editor}}<span>最終更新: {{.}}</span>{{end}}</p>
 {{- end}}
-{{- if .RedirectFrom}}<p class="notice">（<a href="{{pageURL .RedirectFrom}}?redirect=no">{{.RedirectFrom}}</a> から転送）</p>{{end}}
+<h1 class="page-title">{{if .Page}}{{.Page.Title}}{{else if and $.IsSite (not $.User)}}ページが見つかりません{{else}}{{.Slug}}{{end}}</h1>
+{{- if .Page}}
+{{- if or $.User (not $.IsSite) .Page.IsPost}}
+<p class="page-meta">{{if .Page.IsPost}}<span>公開日: <time datetime="{{day .Page.PublishAt}}">{{day .Page.PublishAt}}</time></span>{{end}}{{if or $.User (not $.IsSite)}}<span>更新日: <a href="{{actionURL "history" .Slug}}">{{date .Page.UpdatedAt}}</a></span>{{with .Editor}}<span>最終更新: {{.}}</span>{{end}}{{end}}</p>
+{{- end}}
+{{- end}}
+{{- end}}
+{{- if and .RedirectFrom (or $.User (not $.IsSite))}}<p class="notice">（<a href="{{pageURL .RedirectFrom}}?redirect=no">{{.RedirectFrom}}</a> から転送）</p>{{end}}
 {{- if .Page}}
 {{- if .Page.Draft}}<p class="notice">このページは下書きです。ログインしている人だけが見られます。</p>{{end}}
 {{- if .Page.Scheduled}}<p class="notice">このページは {{date .Page.PublishAt}} に公開されます。それまではログインしている人だけが見られます。</p>{{end}}
@@ -19,8 +25,11 @@
 {{.Page.HTML}}
 </article>
 {{- else if not .Category}}
+{{- if and $.IsSite (not $.User)}}<p>お探しのページは見つかりませんでした。</p><p><a class="button" href="/">トップへ戻る</a></p>
+{{- else}}
 <p>「{{.Slug}}」というページはまだありません。</p>
-{{- if $.User}}<p><a class="button" href="{{actionURL "edit" .Slug}}">このページを作る</a></p>{{else}}<p><a href="/login">ログイン</a>するとページを作れます。</p>{{end}}
+{{- if $.User}}<p><a class="button" href="{{actionURL "blocks" .Slug}}">このページを作る</a> <a href="{{actionURL "edit" .Slug}}">Markdown で作る</a></p>{{else}}<p><a href="/login">ログイン</a>するとページを作れます。</p>{{end}}
+{{- end}}
 {{- end}}
 {{- if .Category}}
 <section class="category-members">
@@ -30,7 +39,7 @@
   {{- else}}<p>このカテゴリのページはまだありません。</p>{{end}}
 </section>
 {{- end}}
-{{- if .Page}}
+{{- if and .Page (or $.User (not $.IsSite))}}
 <footer class="page-foot">
   {{- if .Page.Categories}}
   <p class="categories"><span>カテゴリ</span>{{range $c := .Page.Categories}} <a class="pill" href="{{pageURL (printf "Category:%s" $c)}}">{{$c}}</a>{{end}}</p>

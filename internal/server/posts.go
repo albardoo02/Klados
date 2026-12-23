@@ -114,7 +114,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 		Self: rssSelf{Href: self, Rel: "self", Type: "application/rss+xml"},
 	}}
 	for _, p := range posts {
-		link := base + wiki.URL(p.Slug)
+		link := base + s.pagePath(r, p.Slug)
 		f.Channel.Items = append(f.Channel.Items, rssItem{
 			Title: p.Title, Link: link, GUID: link, PubDate: p.PublishAt.Format(time.RFC1123Z), Description: p.Excerpt,
 		})

@@ -18,6 +18,7 @@ title: ページの題
 slug: Skills/hoge      # 省略時はファイルのパス
 draft: true            # 省略時は公開
 date: 2026-01-31 09:00 # この日時まで公開しない（時差を書かなければサーバーの時刻）
+layout: landing        # 題や目次を出さず、全幅で見せる。省略時は普通の表示
 type: post             # 記事にする。省略時は普通のページ
 description: 要約      # 記事の一覧と RSS に出す文。省略時は本文の先頭
 position: 3            # 並び順
@@ -67,7 +68,11 @@ updated: "2026-02-03T04:05:06Z"
 
 | ブロック | 形 | 属性 |
 |---|---|---|
-| `section` | コンテナ | `bg`（surface / muted / accent）、`pad`（sm / md / lg） |
+| `section` | コンテナ | `bg`（surface / muted / accent）、`pad`（sm / md / lg）、`align`（left / center） |
+| `hero` | コンテナ | 表紙。`image`（背景の画像）、`height`（sm / md / lg、既定 md）、`align`（left / center、既定 center） |
+| `cards` | コンテナ | `cols`（2 / 3 / 4、既定 3）。中には `:::card` だけを置く |
+| `card` | コンテナ | `image`、`href`。ラベルは題 |
+| `gallery` | コンテナ | `cols`（2 / 3 / 4、既定 3）。中に画像を並べる |
 | `columns` | コンテナ | `ratio`（1:1 / 2:1 / 1:2 / 1:1:1）。中には `:::column` だけを置く |
 | `column` | コンテナ | なし |
 | `image` | リーフ / テキスト | `src`（必須）、`alt`、`align`、`width`、`height`、`frame`、`link`。ラベルは説明文 |

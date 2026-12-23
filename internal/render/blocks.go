@@ -31,7 +31,8 @@ type AttrSpec struct {
 	Required bool
 	Values   []string // Enum の選択肢
 	Default  string
-	Min, Max int // Int の範囲（両方 0 なら制限なし）
+	Min, Max int    // Int の範囲（両方 0 なら制限なし）
+	Title    string // 編集画面での表示名。空なら Name
 }
 
 // Schema はブロックの属性定義
@@ -51,6 +52,11 @@ type Block struct {
 	Name      string
 	Container bool
 	Attrs     Schema
+	// ここから下は編集画面のための説明。無くてもよい
+	Title     string // 表示名。空なら Name
+	LabelHint string // ラベル（[…]）の使い道。空ならラベルを使わない
+	Child     string // 中に置けるブロックを 1 種類に限るとき、その名前（columns の column など）
+	Parent    string // 決まったブロックの中にだけ置けるとき、その名前
 	Render    func(*Context) (template.HTML, error)
 }
 
@@ -220,13 +226,27 @@ func execTemplate(t *template.Template, data any) (template.HTML, error) {
 var tpl = template.Must(template.New("blocks").Funcs(template.FuncMap{
 	"css": func(s string) template.CSS { return template.CSS(s) },
 }).Parse(`
-{{define "section"}}<section class="k-section{{if .Bg}} k-bg-{{.Bg}}{{end}}{{if .Pad}} k-pad-{{.Pad}}{{end}}">
+{{define "section"}}<section class="k-section{{if .Bg}} k-bg-{{.Bg}}{{end}}{{if .Pad}} k-pad-{{.Pad}}{{end}}{{if .Align}} k-text-{{.Align}}{{end}}">
 {{.Children}}</section>{{end}}
 
 {{define "columns"}}<div class="k-columns k-columns-{{.Ratio}}">
 {{.Children}}</div>{{end}}
 
 {{define "column"}}<div class="k-column">
+{{.Children}}</div>{{end}}
+
+{{define "hero"}}<section class="k-hero k-hero-{{.Height}} k-text-{{.Align}}{{if .Image}} k-hero-image{{end}}">
+{{- if .Image}}<img class="k-hero-bg" src="{{.Image}}" alt="">{{end}}<div class="k-hero-in">
+{{.Children}}</div></section>{{end}}
+
+{{define "cards"}}<div class="k-cards k-cols-{{.Cols}}">
+{{.Children}}</div>{{end}}
+
+{{define "card"}}<div class="k-card">{{if .Image}}<img class="k-card-image" src="{{.Image}}" alt="" loading="lazy">{{end}}<div class="k-card-in">
+{{- if .Title}}<p class="k-card-title">{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</p>{{end}}
+{{.Children}}</div></div>{{end}}
+
+{{define "gallery"}}<div class="k-gallery k-cols-{{.Cols}}">
 {{.Children}}</div>{{end}}
 
 {{define "image"}}<figure class="k-image{{if .Align}} k-align-{{.Align}}{{end}}{{if .Frame}} k-frame-{{.Frame}}{{end}}">
@@ -276,9 +296,10 @@ func registerBuiltins(r *Renderer) {
 		Attrs: Schema{
 			{Name: "bg", Kind: Enum, Values: []string{"surface", "muted", "accent"}},
 			{Name: "pad", Kind: Enum, Values: []string{"sm", "md", "lg"}},
+			{Name: "align", Kind: Enum, Values: []string{"left", "center"}},
 		},
 		Render: func(c *Context) (template.HTML, error) {
-			return execTemplate(block("section"), map[string]any{"Bg": c.Attrs["bg"], "Pad": c.Attrs["pad"], "Children": c.Children()})
+			return execTemplate(block("section"), map[string]any{"Bg": c.Attrs["bg"], "Pad": c.Attrs["pad"], "Align": c.Attrs["align"], "Children": c.Children()})
 		},
 	})
 	r.Register(&Block{
@@ -305,6 +326,44 @@ func registerBuiltins(r *Renderer) {
 		Name: "column", Container: true,
 		Render: func(c *Context) (template.HTML, error) {
 			return execTemplate(block("column"), map[string]any{"Children": c.Children()})
+		},
+	})
+	r.Register(&Block{
+		Name: "hero", Container: true,
+		Attrs: Schema{
+			{Name: "image", Kind: Src},
+			{Name: "height", Kind: Enum, Values: []string{"sm", "md", "lg"}, Default: "md"},
+			{Name: "align", Kind: Enum, Values: []string{"left", "center"}, Default: "center"},
+		},
+		Render: func(c *Context) (template.HTML, error) {
+			return execTemplate(block("hero"), map[string]any{"Image": c.MediaURL(c.Attrs["image"]), "Height": c.Attrs["height"], "Align": c.Attrs["align"], "Children": c.Children()})
+		},
+	})
+	r.Register(&Block{
+		Name: "cards", Container: true,
+		Attrs: Schema{{Name: "cols", Kind: Enum, Values: []string{"2", "3", "4"}, Default: "3"}},
+		Render: func(c *Context) (template.HTML, error) {
+			for _, ch := range c.Directive.Children {
+				d, ok := ch.(*markup.Directive)
+				if m, isText := ch.(*markup.Markdown); ok && d.Name != "card" || isText && strings.TrimSpace(m.Source) != "" {
+					c.Issue("cards の中には :::card だけを置いてください")
+				}
+			}
+			return execTemplate(block("cards"), map[string]any{"Cols": c.Attrs["cols"], "Children": c.Children()})
+		},
+	})
+	r.Register(&Block{
+		Name: "card", Container: true,
+		Attrs: Schema{{Name: "image", Kind: Src}, {Name: "href", Kind: Href}},
+		Render: func(c *Context) (template.HTML, error) {
+			return execTemplate(block("card"), map[string]any{"Title": c.Directive.Label, "Image": c.MediaURL(c.Attrs["image"]), "Href": c.Attrs["href"], "Children": c.Children()})
+		},
+	})
+	r.Register(&Block{
+		Name: "gallery", Container: true,
+		Attrs: Schema{{Name: "cols", Kind: Enum, Values: []string{"2", "3", "4"}, Default: "3"}},
+		Render: func(c *Context) (template.HTML, error) {
+			return execTemplate(block("gallery"), map[string]any{"Cols": c.Attrs["cols"], "Children": c.Children()})
 		},
 	})
 	r.Register(&Block{

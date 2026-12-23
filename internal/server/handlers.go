@@ -24,6 +24,7 @@ type viewData struct {
 	Backlinks    []wiki.PageRef
 	Members      []wiki.PageRef
 	Category     string
+	Landing      bool   // layout: landing のページ
 	Editor       string // 最後に編集した人
 	TOC          []tocItem
 }
@@ -36,6 +37,24 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if s.isSite(r) {
+		if short := shortPath(wiki.URL(slug)); !strings.HasPrefix(short, "/wiki/") {
+			redirectKeepingQuery(w, r, short)
+			return
+		}
+	}
+	s.showPage(w, r, slug)
+}
+
+func redirectKeepingQuery(w http.ResponseWriter, r *http.Request, target string) {
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, target, http.StatusFound)
+}
+
+// showPage はページを表示する
+func (s *Server) showPage(w http.ResponseWriter, r *http.Request, slug string) {
 	ctx := r.Context()
 	user := userFrom(r)
 	d := viewData{Slug: slug}
@@ -45,7 +64,7 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if page != nil && page.RedirectTo != "" && r.URL.Query().Get("redirect") != "no" {
-		http.Redirect(w, r, wiki.URL(page.RedirectTo)+"?from="+url.QueryEscape(slug), http.StatusFound)
+		http.Redirect(w, r, s.pagePath(r, page.RedirectTo)+"?from="+url.QueryEscape(slug), http.StatusFound)
 		return
 	}
 	if page != nil && !page.Public() && user == nil {
@@ -74,7 +93,9 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 		if rev, err := s.svc.Revision(ctx, page.RevisionID); err == nil && rev.UserName != wiki.ImportUser {
 			d.Editor = rev.UserName
 		}
-		d.TOC = autoTOC(page.HTML)
+		if d.Landing = page.Landing(); !d.Landing {
+			d.TOC = autoTOC(page.HTML)
+		}
 		if d.Backlinks, err = s.svc.Backlinks(ctx, slug, user != nil); err != nil {
 			s.fail(w, r, err)
 			return
@@ -91,11 +112,20 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, status, "view", title, d)
 }
 
-// shortURL は /ページ名 を /wiki/ページ名 へ転送する。ほかの Wiki から移ってきたときに、貼られているリンクを切らさないため
+// shortURL は /ページ名 を受け取る。サイトならそのまま表示し、Wiki なら /wiki/ページ名 へ転送する
+// （ほかの Wiki から移ってきたときに、貼られているリンクを切らさないため）
 func (s *Server) shortURL(w http.ResponseWriter, r *http.Request) {
 	slug, err := wiki.NormalizeSlug(r.PathValue("slug"))
 	if err != nil {
 		s.fail(w, r, wiki.ErrNotFound)
+		return
+	}
+	if s.isSite(r) {
+		if short := shortPath(wiki.URL(slug)); r.URL.Path != mustUnescape(short) {
+			redirectKeepingQuery(w, r, short) // 空白を _ にそろえるなど、正規の URL へ
+			return
+		}
+		s.showPage(w, r, slug)
 		return
 	}
 	page, err := s.svc.Page(r.Context(), slug)
@@ -196,14 +226,14 @@ func (s *Server) editSave(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, code, "edit", "編集: "+slug, d)
 		return
 	}
-	if len(res.Issues) > 0 {
+	if len(res.Issues) > 0 && r.PostFormValue("from") != "blocks" { // ブロックの編集画面では、保存する前に見せている
 		d.Source, d.BaseRevision, d.Exists, d.Summary = res.Page.Source, res.Page.RevisionID, true, ""
 		d.Message = "保存しました。ただし、記法に確認が必要な箇所があります。"
 		d.Issues = issuesView(res.Issues)
 		s.render(w, r, http.StatusOK, "edit", "編集: "+slug, d)
 		return
 	}
-	http.Redirect(w, r, wiki.URL(slug), http.StatusSeeOther)
+	http.Redirect(w, r, s.pagePath(r, slug), http.StatusSeeOther)
 }
 
 func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
@@ -257,7 +287,7 @@ func (s *Server) random(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, wiki.URL(slug), http.StatusFound)
+	http.Redirect(w, r, s.pagePath(r, slug), http.StatusFound)
 }
 
 // ---- 履歴と差分 ----
@@ -347,7 +377,7 @@ func (s *Server) revert(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	http.Redirect(w, r, wiki.URL(res.Page.Slug), http.StatusSeeOther)
+	http.Redirect(w, r, s.pagePath(r, res.Page.Slug), http.StatusSeeOther)
 }
 
 type diffData struct {
@@ -410,7 +440,7 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dst, _ := wiki.NormalizeSlug(to)
-	http.Redirect(w, r, wiki.URL(dst), http.StatusSeeOther)
+	http.Redirect(w, r, s.pagePath(r, dst), http.StatusSeeOther)
 }
 
 func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
@@ -453,7 +483,7 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	http.Redirect(w, r, wiki.URL(slug), http.StatusSeeOther)
+	http.Redirect(w, r, s.pagePath(r, slug), http.StatusSeeOther)
 }
 
 func (s *Server) purge(w http.ResponseWriter, r *http.Request) {
@@ -520,7 +550,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		if slug, err := wiki.NormalizeSlug(q); err == nil {
 			if p, err := s.svc.Page(r.Context(), slug); err == nil && (p.Public() || userFrom(r) != nil) {
 				if r.URL.Query().Get("go") == "1" {
-					http.Redirect(w, r, wiki.URL(slug), http.StatusFound)
+					http.Redirect(w, r, s.pagePath(r, slug), http.StatusFound)
 					return
 				}
 				d.Exact = slug
