@@ -7,7 +7,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"html"
 	"html/template"
+	"regexp"
 	"strings"
 	"time"
 
@@ -283,7 +285,7 @@ func (s *Service) Save(ctx context.Context, in SaveInput) (*SaveResult, error) {
 	if _, err := tx.ExecContext(ctx, `UPDATE pages SET revision_id = ? WHERE id = ?`, revID, pageID); err != nil {
 		return nil, err
 	}
-	if err := s.index(ctx, tx, pageID, title, doc, res.Links, m.Categories); err != nil {
+	if err := s.index(ctx, tx, pageID, title, res.HTML, res.Links, m.Categories); err != nil {
 		return nil, err
 	}
 	if created {
@@ -303,7 +305,7 @@ func (s *Service) Save(ctx context.Context, in SaveInput) (*SaveResult, error) {
 }
 
 // index はリンク・カテゴリ・全文検索の索引を作り直す
-func (s *Service) index(ctx context.Context, tx *sql.Tx, pageID int64, title string, doc *markup.Document, targets, categories []string) error {
+func (s *Service) index(ctx context.Context, tx *sql.Tx, pageID int64, title string, body template.HTML, targets, categories []string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM links WHERE from_id = ?`, pageID); err != nil {
 		return err
 	}
@@ -324,12 +326,18 @@ func (s *Service) index(ctx context.Context, tx *sql.Tx, pageID int64, title str
 			return err
 		}
 	}
-	body := (&markup.Document{Body: doc.Body}).String()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM pages_fts WHERE rowid = ?`, pageID); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO pages_fts (rowid, title, body) VALUES (?, ?, ?)`, pageID, title, body)
+	_, err := tx.ExecContext(ctx, `INSERT INTO pages_fts (rowid, title, body) VALUES (?, ?, ?)`, pageID, title, htmlText(body))
 	return err
+}
+
+var tagRe = regexp.MustCompile(`<[^>]*>`)
+
+// htmlText は描画した HTML から検索用の文字だけを取り出す
+func htmlText(h template.HTML) string {
+	return strings.Join(strings.Fields(html.UnescapeString(tagRe.ReplaceAllString(string(h), " "))), " ")
 }
 
 // rerenderLinkers は slug へリンクしているページを描画し直す（リンクの色を変えるため）

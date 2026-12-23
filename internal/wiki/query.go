@@ -37,7 +37,7 @@ func (s *Service) pageRefs(ctx context.Context, query string, args ...any) ([]Pa
 // Backlinks は slug へリンクしているページを返す
 func (s *Service) Backlinks(ctx context.Context, slug string, withDrafts bool) ([]PageRef, error) {
 	return s.pageRefs(ctx, `SELECT p.slug, p.title, p.draft, p.updated_at FROM pages p JOIN links l ON l.from_id = p.id
-		WHERE l.to_slug = ? AND (p.draft = 0 OR ?) AND p.redirect_to IS NULL ORDER BY p.slug`, slug, withDrafts)
+		WHERE l.to_slug = ? AND (p.draft = 0 OR ?) AND p.redirect_to IS NULL AND p.slug NOT LIKE 'Klados:%' ORDER BY p.slug`, slug, withDrafts)
 }
 
 // CategoryMembers はカテゴリに属するページを返す（並び順は position、次に名前）

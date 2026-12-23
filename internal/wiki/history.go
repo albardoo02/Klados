@@ -64,7 +64,9 @@ func scanRevisions(rows *sql.Rows) ([]Revision, error) {
 func (s *Service) Revision(ctx context.Context, id int64) (*Revision, error) {
 	r := &Revision{}
 	var created string
-	err := s.db.QueryRowContext(ctx, `SELECT id, page_id, slug, title, source, user_name, summary, created_at FROM revisions WHERE id = ?`, id).
+	// ページを移動していても今の名前を返す
+	err := s.db.QueryRowContext(ctx, `SELECT r.id, r.page_id, p.slug, r.title, r.source, r.user_name, r.summary, r.created_at
+		FROM revisions r JOIN pages p ON p.id = r.page_id WHERE r.id = ?`, id).
 		Scan(&r.ID, &r.PageID, &r.Slug, &r.Title, &r.Source, &r.UserName, &r.Summary, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -108,6 +110,22 @@ type DiffLine struct {
 	NewLine int
 	Skipped int // Op が Skip のとき、省略した行数
 }
+
+// Class は差分の行の種類を表すクラス名を返す
+func (l DiffLine) Class() string {
+	switch l.Op {
+	case Insert:
+		return "ins"
+	case Delete:
+		return "del"
+	case Skip:
+		return "skip"
+	}
+	return "same"
+}
+
+// IsSkip は省略した行のまとまりかを返す
+func (l DiffLine) IsSkip() bool { return l.Op == Skip }
 
 const (
 	diffContext  = 3
