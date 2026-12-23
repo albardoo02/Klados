@@ -9,8 +9,8 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -37,6 +37,8 @@ type Options struct {
 	AuthProviders []AuthProvider
 	// Private が true なら、ログインしていない人には何も見せない
 	Private bool
+	// TrustedProxies は手前にあるリバースプロキシの IP の範囲。ここから来た X-Forwarded-For だけを信じる
+	TrustedProxies []netip.Prefix
 }
 
 // Server は Wiki の HTTP ハンドラ
@@ -139,6 +141,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /special/external", s.admin(s.fetchExternal))
 	mux.HandleFunc("GET /media/{name}", s.media)
 
+	// 稼働の確認用。非公開のサイトでも答える
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.svc.Ping(r.Context()); err != nil {
+			s.opts.Logger.Error("データベースに接続できません", "err", err)
+			http.Error(w, "database", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok\n"))
+	})
+
 	mux.HandleFunc("GET /login", s.loginForm)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("POST /logout", s.logout)
@@ -181,7 +193,7 @@ func (s *Server) gate(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 見せてよいものだけを挙げる。経路を足したときに公開されてしまわないようにするため
-		open := r.URL.Path == "/login" || strings.HasPrefix(r.URL.Path, "/static/") || strings.HasPrefix(r.URL.Path, "/auth/")
+		open := r.URL.Path == "/login" || r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/static/") || strings.HasPrefix(r.URL.Path, "/auth/")
 		if userFrom(r) == nil && !open {
 			s.toLogin(w, r)
 			return
@@ -380,12 +392,38 @@ func (l *limiter) allow(key string) bool {
 	return true
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+// clientIP は利用者の IP を返す。信頼するプロキシから来たときだけ X-Forwarded-For を見る。
+// 左側は利用者が自由に書けるので、右から見て最初の「信頼するプロキシではない IP」を使う。
+func (s *Server) clientIP(r *http.Request) string {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	return host
+	ip := ap.Addr().Unmap()
+	if !s.trusted(ip) {
+		return ip.String()
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break
+		}
+		ip = hop.Unmap()
+		if !s.trusted(ip) {
+			break
+		}
+	}
+	return ip.String()
+}
+
+func (s *Server) trusted(ip netip.Addr) bool {
+	for _, p := range s.opts.TrustedProxies {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // issuesView は記法の問題を行番号順に並べたもの

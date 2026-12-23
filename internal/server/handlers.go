@@ -587,7 +587,7 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	d := loginData{Next: safeNext(r.PostFormValue("next")), Name: r.PostFormValue("name"), Providers: s.opts.AuthProviders}
-	if !s.limiter.allow(clientIP(r)) {
+	if !s.limiter.allow(s.clientIP(r)) {
 		d.Error = "ログインの試行が多すぎます。しばらく待ってからやり直してください。"
 		s.render(w, r, http.StatusTooManyRequests, "login", "ログイン", d)
 		return

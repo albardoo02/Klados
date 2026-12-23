@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -30,7 +31,7 @@ import (
 var version = "dev"
 
 const usage = `使い方:
-  klados serve [-data ./data] [-addr :8080] [-title 名前] [-secure-cookie] [-base-url URL] [-private]
+  klados serve [-data ./data] [-addr :8080] [-title 名前] [-secure-cookie] [-base-url URL] [-private] [-trusted-proxies IPの範囲]
       Wiki を起動する
   klados user add [-data ./data] [-role editor|admin] <名前>
   klados user passwd [-data ./data] <名前>
@@ -117,7 +118,13 @@ func serve(args []string, stderr io.Writer) int {
 	secure := fs.Bool("secure-cookie", false, "HTTPS で公開するとき指定する（Cookie に Secure を付ける）")
 	private := fs.Bool("private", false, "ログインした人だけに見せる")
 	baseURL := fs.String("base-url", "", "外から見たサイトの URL（外部ログインの戻り先に使う）")
+	trusted := fs.String("trusted-proxies", "", "手前のリバースプロキシの IP の範囲（10.0.0.0/8 など。, 区切り）")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	proxies, err := parsePrefixes(*trusted)
+	if err != nil {
+		fmt.Fprintln(stderr, "エラー: -trusted-proxies:", err)
 		return 2
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
@@ -134,7 +141,7 @@ func serve(args []string, stderr io.Writer) int {
 		return 1
 	}
 	srv, err := server.New(svc, server.Options{
-		SiteTitle: *title, SecureCookie: *secure, Logger: log, BaseURL: *baseURL, AuthProviders: providers, Private: *private,
+		SiteTitle: *title, SecureCookie: *secure, Logger: log, BaseURL: *baseURL, AuthProviders: providers, Private: *private, TrustedProxies: proxies,
 	})
 	if err != nil {
 		log.Error("起動できません", "err", err)
@@ -166,6 +173,26 @@ func serve(args []string, stderr io.Writer) int {
 		_ = hs.Shutdown(shutdown)
 	}
 	return 0
+}
+
+// parsePrefixes は「10.0.0.0/8, 127.0.0.1」のような指定を読む
+func parsePrefixes(s string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, f := range strings.Split(s, ",") {
+		if f = strings.TrimSpace(f); f == "" {
+			continue
+		}
+		if a, err := netip.ParseAddr(f); err == nil {
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
+			continue
+		}
+		p, err := netip.ParsePrefix(f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
 }
 
 func user(sub string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {

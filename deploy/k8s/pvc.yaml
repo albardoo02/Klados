@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: klados-data
+spec:
+  # SQLite はネットワークファイルシステム（NFS・SMB など）では壊れることがある。
+  # local-path や Longhorn、クラウドのブロックストレージなど、1 台のノードに付くものを使う
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi

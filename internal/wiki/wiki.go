@@ -67,6 +67,12 @@ func New(db *sql.DB, mediaDir string) *Service {
 	return s
 }
 
+// Ping はデータベースを読めるかを確かめる
+func (s *Service) Ping(ctx context.Context) error {
+	var n int
+	return s.db.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM pages LIMIT 1)`).Scan(&n)
+}
+
 // Renderer はページの描画に使う Renderer を返す（ブロック定義の一覧などに使う）
 func (s *Service) Renderer() *render.Renderer { return s.renderer }
 

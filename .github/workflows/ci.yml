@@ -20,3 +20,55 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+
+  # イメージを作り、本物のクラスタ（kind）で起動・ログイン・再起動後のデータの保持を確かめる
+  kubernetes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t klados:ci .
+      - name: クラスタを作る
+        run: |
+          kind create cluster --wait 120s
+          kind load docker-image klados:ci
+      - name: 入れる
+        run: |
+          cp -r deploy/k8s /tmp/k8s && cd /tmp/k8s
+          kustomize edit set image ghcr.io/albardoo02/klados=klados:ci
+          kubectl apply -k .
+          kubectl rollout status deploy/klados --timeout=180s
+      - name: 使えるか確かめる
+        run: |
+          set -eux
+          echo 'ci password 12345' | kubectl exec -i deploy/klados -- /klados user add -role admin -data /data ci
+          forward() { kubectl port-forward svc/klados 18080:80 >/dev/null & PF=$!; timeout 30 sh -c 'until curl -fs localhost:18080/healthz; do sleep 1; done'; }
+          forward
+          test "$(curl -s -o /dev/null -w '%{http_code}' -c jar -d name=ci --data-urlencode 'password=ci password 12345' localhost:18080/login)" = 303
+          test "$(curl -s -o /dev/null -w '%{http_code}' -b jar --data-urlencode 'source=こんにちは k8s' localhost:18080/edit/index)" = 303
+          kill $PF
+          kubectl rollout restart deploy/klados
+          kubectl rollout status deploy/klados --timeout=180s
+          forward
+          curl -fs localhost:18080/wiki/index | grep 'こんにちは k8s'
+          kubectl logs deploy/klados
+      - name: 手引きどおりにバックアップして、空にしたボリュームへ戻す
+        run: |
+          set -eux
+          # docs/kubernetes.md の手順をそのまま取り出して使う（書いてあることが動くと確かめるため）
+          sed -n '/^## 既存のデータ/,$p' docs/kubernetes.md | sed -n '/^```bash/,/^```/p' | grep -v '^```' | sed 's/ -n klados / /g' > steps.sh
+          cat steps.sh
+          grep -v ' cp .* copy:/data ' steps.sh | sed '/copy:\/data .\/backup/a kubectl exec copy -- sh -c "rm -rf /data/*"' > backup.sh
+          bash -eux backup.sh
+          test -s backup/klados.db
+          kubectl rollout status deploy/klados --timeout=180s
+          mv backup data
+          sed '/copy:\/data .\/backup/d' steps.sh > restore.sh
+          grep -n 'data/. copy:/data' restore.sh
+          bash -eux restore.sh
+          kubectl rollout status deploy/klados --timeout=180s
+          kubectl port-forward svc/klados 18081:80 >/dev/null &
+          timeout 30 sh -c 'until curl -fs localhost:18081/healthz; do sleep 1; done'
+          curl -fs localhost:18081/wiki/index | grep 'こんにちは k8s'
+      - name: 失敗したときの状況
+        if: failure()
+        run: kubectl get pods,pvc -o wide; kubectl describe pods; kubectl logs deploy/klados --tail=50

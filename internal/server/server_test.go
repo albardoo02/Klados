@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strconv"
@@ -496,5 +497,35 @@ func TestPosts(t *testing.T) {
 	expect(t, res, http.StatusOK)
 	if _, body := anon.get("/wiki/index"); !strings.Contains(body, "秘密の予約") {
 		t.Errorf("post did not appear:\n%s", body)
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	s := &Server{opts: Options{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.244.0.0/16"), netip.MustParsePrefix("127.0.0.1/32")}}}
+	for _, c := range []struct{ remote, xff, want string }{
+		{"203.0.113.5:1", "1.1.1.1", "203.0.113.5"}, // 直接来た人の申告は信じない
+		{"10.244.1.2:1", "", "10.244.1.2"},
+		{"10.244.1.2:1", "203.0.113.5", "203.0.113.5"},
+		{"10.244.1.2:1", "1.1.1.1, 203.0.113.5, 10.244.3.4", "203.0.113.5"}, // 左側は偽れる
+		{"10.244.1.2:1", "203.0.113.5, なにか", "10.244.1.2"},
+		{"[::ffff:10.244.1.2]:1", "2001:db8::1", "2001:db8::1"},
+	} {
+		r := httptest.NewRequest("POST", "/login", nil)
+		r.RemoteAddr = c.remote
+		if c.xff != "" {
+			r.Header.Set("X-Forwarded-For", c.xff)
+		}
+		if got := s.clientIP(r); got != c.want {
+			t.Errorf("%s / %s = %s, want %s", c.remote, c.xff, got, c.want)
+		}
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	_, anon, _ := newTestServerWith(t, Options{Private: true})
+	res, body := anon.get("/healthz")
+	expect(t, res, http.StatusOK)
+	if body != "ok\n" {
+		t.Errorf("healthz = %q", body)
 	}
 }

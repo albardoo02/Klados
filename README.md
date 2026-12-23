@@ -23,7 +23,9 @@ klados serve -data ./data -addr :8080 -title "私の Wiki"
 ```
 
 - バックアップは `./data` ディレクトリのコピーだけで済みます（`klados.db` と `media/`）。
-- HTTPS のリバースプロキシ（Caddy など）の後ろで公開するときは `-secure-cookie` を付けてください。
+- HTTPS のリバースプロキシ（Caddy など）の後ろで公開するときは `-secure-cookie` と `-trusted-proxies プロキシのIP`（同じマシンなら `127.0.0.1`）を付けてください。
+  後者が無いと、全員が同じ IP に見えて、ログイン回数の制限が全員分まとめて数えられます。
+- コンテナでも動きます。Kubernetes での動かし方は [docs/kubernetes.md](docs/kubernetes.md) にあります（Pod は 1 つだけ）。
 - 編集者は `klados user add -role editor 名前` で追加します。誰でも読めて、ログインした人だけが編集できます。
 - 身内だけで使うときは `-private` を付けると、ログインした人だけが見られます。ログインした人は全員編集もできます。
 - 削除したページはゴミ箱に入り、管理者が履歴ごと戻せます。過去の版には、履歴から版を開いて戻せます。
