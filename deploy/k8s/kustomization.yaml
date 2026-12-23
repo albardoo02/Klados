@@ -6,4 +6,4 @@ resources:
   - service.yaml
 images:
   - name: ghcr.io/albardoo02/klados
-    newTag: latest # 本番ではバージョンを固定する
+    newTag: v0.1.0
