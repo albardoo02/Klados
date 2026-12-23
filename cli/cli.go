@@ -47,6 +47,8 @@ const usage = `使い方:
       外部のサイトから直接表示している画像を、サイトごとに数える
   klados media fetch [-data ./data] <サイト>...
       そのサイトの画像をメディアに保存し、ページの画像を差し替える
+  klados settings [-data ./data] [項目=値]...
+      サイトの設定を表示・変更する（title description accent font logo share_image）
   klados backup [-data ./data] [-keep 14] <dir>
       動かしたまま、データベースの写しとメディアを <dir> に保存する
   klados version
@@ -84,6 +86,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return media(args[1], args[2:], stdout, stderr)
+	case "settings":
+		return settings(args[1:], stdout, stderr)
 	case "backup":
 		return backup(args[1:], stdout, stderr)
 	case "load":
@@ -344,6 +348,44 @@ func media(sub string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s: 画像 %d 件を保存し、%d ページを差し替えました。失敗 %d 件。\n", host, rep.Images, rep.Pages, len(rep.Failures))
 	}
 	return code
+}
+
+func settings(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("settings", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dataDir := fs.String("data", "data", "データを置くディレクトリ")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	fail := func(err error) int {
+		fmt.Fprintln(stderr, "エラー:", err)
+		return 1
+	}
+	svc, closeDB, err := openService(*dataDir)
+	if err != nil {
+		return fail(err)
+	}
+	defer closeDB()
+	ctx := context.Background()
+	st, err := svc.Settings(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	for _, a := range fs.Args() {
+		key, value, ok := strings.Cut(a, "=")
+		if !ok || !st.Set(key, value) {
+			return fail(fmt.Errorf("知らない項目です: %s", a))
+		}
+	}
+	if fs.NArg() > 0 {
+		if err := svc.SaveSettings(ctx, st); err != nil {
+			return fail(err)
+		}
+	}
+	for _, key := range wiki.SettingKeys {
+		fmt.Fprintf(stdout, "%s=%s\n", key, st.Get(key))
+	}
+	return 0
 }
 
 func load(args []string, stdout, stderr io.Writer) int {

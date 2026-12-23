@@ -83,6 +83,7 @@ func (s *Service) AllPages(ctx context.Context, withDrafts bool) ([]PageRef, err
 func (s *Service) WantedPages(ctx context.Context) ([]Category, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT l.to_slug, count(*) FROM links l
 		WHERE NOT EXISTS (SELECT 1 FROM pages p WHERE p.slug = l.to_slug) AND l.to_slug NOT LIKE 'Category:%'
+			AND EXISTS (SELECT 1 FROM pages f WHERE f.id = l.from_id AND f.slug NOT LIKE 'Klados:%')
 		GROUP BY l.to_slug ORDER BY count(*) DESC, l.to_slug LIMIT 500`)
 	if err != nil {
 		return nil, err

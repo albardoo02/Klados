@@ -13,6 +13,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// ImportUser は取り込みで作った版の、編集者の欄に入れる名前
+const ImportUser = "import"
+
 // LoadReport は取り込みの結果
 type LoadReport struct {
 	Pages, Media int
@@ -68,7 +71,7 @@ func (s *Service) Load(ctx context.Context, dir string) (*LoadReport, error) {
 			}
 			at = updated
 		}
-		res, err := s.Save(ctx, SaveInput{Slug: slug, Source: source, Summary: "旧 Klados から移行", UserName: "import", At: at})
+		res, err := s.Save(ctx, SaveInput{Slug: slug, Source: source, Summary: "旧 Klados から移行", UserName: ImportUser, At: at})
 		if err != nil {
 			rep.Skipped = append(rep.Skipped, fmt.Sprintf("%s: %v", rel, err))
 			return nil

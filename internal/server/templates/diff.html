@@ -1,8 +1,6 @@
 {{define "main"}}{{with .Data}}
-<div class="page-head">
-  <h1>差分: {{.New.Title}}</h1>
-  <nav class="page-tabs"><a href="{{pageURL .New.Slug}}">最新</a><a href="{{actionURL "history" .New.Slug}}">履歴</a></nav>
-</div>
+{{template "tabs" (tabs $.User .New.Slug "history" true)}}
+<h1 class="page-title">差分: {{.New.Title}}</h1>
 <p class="meta">
   {{- if .Old}}<a href="/revision/{{.Old.ID}}">{{date .Old.CreatedAt}}（{{.Old.UserName}}）</a>{{else}}新規作成{{end}}
   → <a href="/revision/{{.New.ID}}">{{date .New.CreatedAt}}（{{.New.UserName}}）</a>{{if .New.Summary}} ／ {{.New.Summary}}{{end}}

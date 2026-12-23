@@ -1,8 +1,6 @@
 {{define "main"}}{{with .Data}}
-<div class="page-head">
-  <h1>{{.Title}} <small>（{{date .CreatedAt}} の版）</small></h1>
-  <nav class="page-tabs"><a href="{{pageURL .Slug}}">最新</a><a href="{{actionURL "history" .Slug}}">履歴</a><a href="/diff/{{.ID}}">差分</a></nav>
-</div>
+{{template "tabs" (tabs $.User .Slug "history" true)}}
+<h1 class="page-title">{{.Title}} <small>（{{date .CreatedAt}} の版）</small> <small><a href="/diff/{{.ID}}">差分</a></small></h1>
 <p class="meta">編集者: {{.UserName}}{{if .Summary}} ／ 要約: {{.Summary}}{{end}}</p>
 {{- if and $.User (ne .ID .Current)}}
 <form method="post" action="/revert/{{.ID}}">

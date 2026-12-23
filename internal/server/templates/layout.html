@@ -1,57 +1,114 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja"{{with .Site.Font}} data-font="{{.}}"{{end}}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} - {{.SiteTitle}}</title>
-<link rel="stylesheet" href="/static/klados.css">
+{{- with .Meta}}
+<link rel="canonical" href="{{.URL}}">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="{{$.SiteTitle}}">
+<meta property="og:title" content="{{$.Title}}">
+<meta property="og:url" content="{{.URL}}">
+{{- if .Description}}
+<meta name="description" content="{{.Description}}">
+<meta property="og:description" content="{{.Description}}">
+{{- end}}
+{{- if .Image}}
+<meta property="og:image" content="{{.Image}}">
+<meta name="twitter:card" content="summary_large_image">
+{{- end}}
+{{- end}}
+<link rel="icon" href="{{if and .Site.Logo (not .Locked)}}/media/{{esc .Site.Logo}}{{else}}{{asset "icon.svg"}}{{end}}">
+<link rel="stylesheet" href="{{asset "klados.css"}}">
+{{- with .Style}}<style>{{.}}</style>{{end}}
 {{- if .HasPosts}}
 <link rel="alternate" type="application/rss+xml" title="{{.SiteTitle}}" href="/feed.xml">
 {{- end}}
-<script src="/static/klados.js" defer></script>
+<script src="{{asset "theme.js"}}"></script>
+<script src="{{asset "klados.js"}}" defer></script>
 </head>
 <body>
 <header class="site-header">
-  <a class="site-title" href="/">{{.SiteTitle}}</a>
-  {{- if not .Locked}}
-  <form class="site-search" action="/special/search" method="get" role="search">
-    <input type="search" name="q" value="{{.Query}}" placeholder="ページを探す" aria-label="ページを探す">
-    <input type="hidden" name="go" value="1">
-  </form>
-  {{- end}}
-  <nav class="site-user">
-    {{- if .User}}
-    <span>{{.User.Name}}</span>
-    <form action="/logout" method="post"><button class="link">ログアウト</button></form>
-    {{- else}}
-    <a href="/login">ログイン</a>
+  <div class="site-header-in">
+    {{- if not .Locked}}
+    <button type="button" class="icon-button nav-toggle" data-action="nav" aria-label="メニュー" aria-expanded="false">☰</button>
     {{- end}}
-  </nav>
+    <a class="site-brand" href="/">
+      <img src="{{if and .Site.Logo (not .Locked)}}/media/{{esc .Site.Logo}}{{else}}{{asset "icon.svg"}}{{end}}" alt="" width="32" height="32">
+      <span><span class="site-title">{{.SiteTitle}}</span>{{if and .Site.Description (not .Locked)}}<span class="site-desc">{{.Site.Description}}</span>{{end}}</span>
+    </a>
+    {{- if not .Locked}}
+    <form class="site-search" action="/special/search" method="get" role="search">
+      <input type="search" name="q" value="{{.Query}}" placeholder="検索（Ctrl+K）" aria-label="ページを探す">
+      <input type="hidden" name="go" value="1">
+    </form>
+    {{- end}}
+    <button type="button" class="icon-button theme-toggle" data-action="theme" aria-label="明るさを切り替える" title="明るさを切り替える">◐</button>
+    <nav class="site-user">
+      {{- if .User}}
+      <details class="menu">
+        <summary>{{.User.Name}}</summary>
+        <div class="menu-items">
+          <a href="/account">アカウント</a>
+          <a href="/special/media">メディア</a>
+          {{- if .User.IsAdmin}}
+          <a href="/special/settings">サイトの設定</a>
+          <a href="{{actionURL "edit" "Klados:Sidebar"}}">左メニューを編集</a>
+          <a href="/special/users">利用者</a>
+          <a href="/special/trash">ゴミ箱</a>
+          {{- end}}
+          <form action="/logout" method="post"><button>ログアウト</button></form>
+        </div>
+      </details>
+      {{- else}}
+      <a class="pill" href="/login">ログイン</a>
+      {{- end}}
+    </nav>
+  </div>
 </header>
 <div class="site-body">
   {{- if not .Locked}}
-  <aside class="site-side">
-    {{if .Sidebar}}<div class="content">{{.Sidebar}}</div>{{end}}
-    <ul class="side-links">
-      {{- if or .HasPosts .User}}
-      <li><a href="/special/posts">記事</a></li>
-      {{- end}}
-      <li><a href="/special/recent">最近の更新</a></li>
-      <li><a href="/special/all">すべてのページ</a></li>
-      <li><a href="/special/categories">カテゴリ</a></li>
-      <li><a href="/special/wanted">まだ無いページ</a></li>
-      {{- if .User}}
-      <li><a href="/special/media">メディア</a></li>
-      {{- end}}
-      {{- if .User.IsAdmin}}
-      <li><a href="/special/trash">ゴミ箱</a></li>
-      {{- end}}
-    </ul>
+  <aside class="site-side" aria-label="メニュー">
+    {{if .Sidebar}}<nav class="side-tree">{{.Sidebar}}</nav>{{end}}
+    <nav class="side-tools">
+      <h2>ツール</h2>
+      <ul>
+        {{- if or .HasPosts .User}}
+        <li><a href="/special/posts">記事</a></li>
+        {{- end}}
+        <li><a href="/special/recent">最近の更新</a></li>
+        <li><a href="/special/random">おまかせ表示</a></li>
+        <li><a href="/special/all">すべてのページ</a></li>
+        <li><a href="/special/categories">カテゴリ一覧</a></li>
+        <li><a href="/special/wanted">まだ無いページ</a></li>
+      </ul>
+    </nav>
   </aside>
   {{- end}}
   <main class="site-main">
 {{template "main" .}}
   </main>
 </div>
+{{- if not .Locked}}
+<footer class="site-foot"><span>{{.SiteTitle}}</span><span>Powered by <a href="https://github.com/albardoo02/Klados">Klados</a></span></footer>
+{{- end}}
 </body>
 </html>
+{{define "tabs"}}
+<nav class="page-tabs" aria-label="ページの操作">
+  {{- if .Exists}}<a href="{{pageURL .Slug}}"{{if eq .Active "view"}} class="on"{{end}}>閲覧</a>{{end}}
+  {{- if .User}}<a href="{{actionURL "edit" .Slug}}"{{if eq .Active "edit"}} class="on"{{end}}>{{if .Exists}}編集{{else}}作成{{end}}</a>
+  {{- else if .Exists}}<a href="{{actionURL "source" .Slug}}"{{if eq .Active "source"}} class="on"{{end}}>ソース</a>{{end}}
+  {{- if .Exists}}<a href="{{actionURL "history" .Slug}}"{{if eq .Active "history"}} class="on"{{end}}>履歴</a>
+  <details class="menu">
+    <summary>その他</summary>
+    <div class="menu-items">
+      {{- if .User}}<a href="{{actionURL "move" .Slug}}">名前を変える</a><a href="{{actionURL "source" .Slug}}">ソースを表示</a>{{end}}
+      <a href="{{actionURL "source" .Slug}}?download=1">Markdown をダウンロード</a>
+      <button type="button" data-action="copy-url" data-url="{{pageURL .Slug}}">ページの URL をコピー</button>
+      <button type="button" data-action="print">印刷する</button>
+    </div>
+  </details>{{end}}
+</nav>
+{{end}}

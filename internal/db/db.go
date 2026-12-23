@@ -120,6 +120,13 @@ ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT '';
 ALTER TABLE pages ADD COLUMN publish_at INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX pages_posts ON pages(type, publish_at);
 `,
+	// 管理画面で変えられるサイトの設定
+	`
+CREATE TABLE settings (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+`,
 }
 
 // Open はデータベースを開き、未適用のスキーマ変更を適用する

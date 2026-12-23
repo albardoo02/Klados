@@ -1,0 +1,50 @@
+{{define "main"}}{{with .Data}}
+<h1>利用者</h1>
+{{- if .Done}}<p class="notice">{{.Done}}</p>{{end}}
+{{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<table class="list">
+  <thead><tr><th>名前</th><th>権限</th><th>登録日</th><th></th></tr></thead>
+  <tbody>
+  {{- range .Users}}
+  <tr>
+    <td>{{.Name}}</td>
+    <td>
+      {{- if eq .ID $.User.ID}}{{if eq .Role "admin"}}管理者{{else}}編集者{{end}}（自分）
+      {{- else}}
+      <form class="inline-form" method="post" action="/special/users">
+        <input type="hidden" name="action" value="role"><input type="hidden" name="name" value="{{.Name}}">
+        <select name="role" aria-label="{{.Name}} の権限"><option value="editor"{{if eq .Role "editor"}} selected{{end}}>編集者</option><option value="admin"{{if eq .Role "admin"}} selected{{end}}>管理者</option></select>
+        <button type="submit" class="secondary">変える</button>
+      </form>
+      {{- end}}
+    </td>
+    <td>{{day .CreatedAt}}</td>
+    <td>
+      {{- if ne .ID $.User.ID}}
+      <details><summary>パスワード・削除</summary>
+        <form class="inline-form" method="post" action="/special/users">
+          <input type="hidden" name="action" value="password"><input type="hidden" name="name" value="{{.Name}}">
+          <input type="password" name="password" required minlength="10" autocomplete="new-password" placeholder="新しいパスワード" aria-label="{{.Name}} の新しいパスワード">
+          <button type="submit" class="secondary">変える</button>
+        </form>
+        <form class="inline-form" method="post" action="/special/users">
+          <input type="hidden" name="action" value="remove"><input type="hidden" name="name" value="{{.Name}}">
+          <button type="submit" class="danger">{{.Name}} を削除</button>
+        </form>
+      </details>
+      {{- end}}
+    </td>
+  </tr>
+  {{- end}}
+  </tbody>
+</table>
+<h2>利用者を追加する</h2>
+<form class="form" method="post" action="/special/users">
+  <input type="hidden" name="action" value="add">
+  <label>名前 <input type="text" name="name" value="{{.Name}}" required maxlength="32" autocomplete="off"></label>
+  <label>パスワード（10 文字以上） <input type="password" name="password" required minlength="10" autocomplete="new-password"></label>
+  <label>権限 <select name="role"><option value="editor">編集者（編集とアップロード）</option><option value="admin">管理者（すべて）</option></select></label>
+  <button type="submit">追加</button>
+</form>
+<p class="meta">削除しても、その人が編集した履歴は名前とともに残ります。</p>
+{{end}}{{end}}

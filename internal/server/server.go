@@ -4,7 +4,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"html/template"
 	"io/fs"
@@ -78,6 +80,24 @@ func New(svc *wiki.Service, opts Options) (*Server, error) {
 		},
 		"category": func(slug string) string { name, _ := wiki.IsCategory(slug); return name },
 	}
+	// CSS や JS を更新したとき、ブラウザに残った古いものが使われないよう、中身から作った印を URL に付ける
+	sum := sha256.New()
+	if err := fs.WalkDir(staticFS, "static", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := staticFS.ReadFile(p)
+		sum.Write(b)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	version := hex.EncodeToString(sum.Sum(nil)[:6])
+	funcs["asset"] = func(name string) string { return "/static/" + name + "?v=" + version }
+	funcs["tabs"] = func(u *wiki.User, slug, active string, exists bool) pageTabs {
+		return pageTabs{User: u, Slug: slug, Active: active, Exists: exists}
+	}
+	funcs["crumbs"] = crumbs
 	names, err := fs.Glob(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -115,6 +135,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /edit/{slug...}", s.editor(s.editForm))
 	mux.HandleFunc("POST /edit/{slug...}", s.editor(s.editSave))
 	mux.HandleFunc("POST /preview", s.editor(s.preview))
+	mux.HandleFunc("GET /source/{slug...}", s.source)
 	mux.HandleFunc("GET /history/{slug...}", s.history)
 	mux.HandleFunc("GET /revision/{id}", s.revision)
 	mux.HandleFunc("GET /diff/{id}", s.diff)
@@ -136,6 +157,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /special/categories", s.categories)
 	mux.HandleFunc("GET /special/wanted", s.wanted)
 	mux.HandleFunc("GET /special/search", s.search)
+	mux.HandleFunc("GET /special/random", s.random)
+	mux.HandleFunc("GET /special/settings", s.admin(s.settingsForm))
+	mux.HandleFunc("POST /special/settings", s.admin(s.settingsSave))
+	mux.HandleFunc("GET /special/users", s.admin(s.users))
+	mux.HandleFunc("POST /special/users", s.admin(s.usersPost))
+	mux.HandleFunc("GET /account", s.editor(s.account))
+	mux.HandleFunc("POST /account", s.editor(s.accountPost))
 	mux.HandleFunc("GET /special/media", s.editor(s.mediaList))
 	mux.HandleFunc("POST /special/media", s.editor(s.upload))
 	mux.HandleFunc("GET /special/external", s.admin(s.external))
@@ -235,8 +263,30 @@ func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 
 // ---- 画面の描画 ----
 
+// pageTabs はページの上に並べるタブ
+type pageTabs struct {
+	User   *wiki.User
+	Slug   string
+	Active string // view / edit / history / source / move
+	Exists bool
+}
+
+// crumbs は「技/炎/火の玉」なら「技」「技/炎」を返す（パンくずの途中の段）
+func crumbs(slug string) []string {
+	var out []string
+	for i, r := range slug {
+		if r == '/' {
+			out = append(out, slug[:i])
+		}
+	}
+	return out
+}
+
 type pageData struct {
 	SiteTitle string
+	Site      wiki.Settings
+	Style     template.CSS // 設定した色
+	Meta      *shareMeta
 	Title     string
 	User      *wiki.User
 	Sidebar   template.HTML
@@ -252,13 +302,27 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 		http.Error(w, "template not found: "+name, http.StatusInternalServerError)
 		return
 	}
-	pd := pageData{SiteTitle: s.opts.SiteTitle, Title: title, User: userFrom(r), Data: data, Query: r.URL.Query().Get("q")}
+	site, err := s.svc.Settings(r.Context())
+	if err != nil {
+		s.opts.Logger.Error("設定を読めません", "err", err)
+	}
+	pd := pageData{SiteTitle: s.opts.SiteTitle, Site: site, Title: title, User: userFrom(r), Data: data, Query: r.URL.Query().Get("q")}
+	if site.Title != "" {
+		pd.SiteTitle = site.Title
+	}
+	if site.Accent != "" { // 保存するときに #rrggbb だけを通している
+		pd.Style = template.CSS(":root{--accent:" + site.Accent + "}")
+	}
 	pd.Locked = s.opts.Private && pd.User == nil
 	if side, err := s.svc.Page(r.Context(), SidebarPage); err == nil && !pd.Locked {
 		if pd.Sidebar, err = s.svc.Expand(r.Context(), side.HTML); err != nil {
 			s.opts.Logger.Error("サイドバーを表示できません", "err", err)
 		}
 	}
+	if v, ok := data.(viewData); ok && !pd.Locked {
+		pd.Meta = s.shareMeta(r, site, v)
+	}
+	pd.Sidebar = sidebarTree(pd.Sidebar, currentURL(r))
 	if !pd.Locked {
 		posts, err := s.svc.Posts(r.Context(), wiki.PostQuery{Limit: 1})
 		if err != nil {
@@ -275,6 +339,38 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(b.String()))
+}
+
+// currentURL は見ているページの正規の URL を返す。ページの表示でなければ空
+func currentURL(r *http.Request) string {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/wiki/")
+	if !ok {
+		return ""
+	}
+	slug, err := wiki.NormalizeSlug(rest)
+	if err != nil {
+		return ""
+	}
+	return wiki.URL(slug)
+}
+
+// shareMeta は SNS などで共有したときに出る情報
+type shareMeta struct {
+	URL, Description, Image string
+}
+
+func (s *Server) shareMeta(r *http.Request, site wiki.Settings, v viewData) *shareMeta {
+	base := s.baseURL(r)
+	m := &shareMeta{URL: base + wiki.URL(v.Slug), Description: site.Description}
+	if site.ShareImage != "" {
+		m.Image = base + "/media/" + url.PathEscape(site.ShareImage)
+	}
+	if v.Page != nil && v.Slug != FrontPage {
+		if d, err := s.svc.Summary(r.Context(), v.Page.ID); err == nil && d != "" {
+			m.Description = d
+		}
+	}
+	return m
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request, code int, msg string) {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
@@ -23,7 +24,12 @@ type viewData struct {
 	Backlinks    []wiki.PageRef
 	Members      []wiki.PageRef
 	Category     string
+	Editor       string // 最後に編集した人
+	TOC          []tocItem
 }
+
+// Exists はページがあるかを返す
+func (d viewData) Exists() bool { return d.Page != nil }
 
 func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	slug, ok := s.slugParam(w, r, "/wiki/")
@@ -65,6 +71,10 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if page != nil {
+		if rev, err := s.svc.Revision(ctx, page.RevisionID); err == nil && rev.UserName != wiki.ImportUser {
+			d.Editor = rev.UserName
+		}
+		d.TOC = autoTOC(page.HTML)
 		if d.Backlinks, err = s.svc.Backlinks(ctx, slug, user != nil); err != nil {
 			s.fail(w, r, err)
 			return
@@ -214,6 +224,40 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	b.WriteString(`<div class="content">` + string(html) + `</div>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(b.String()))
+}
+
+// source は最新の版の本文を見せる。download=1 ならファイルとして渡す
+func (s *Server) source(w http.ResponseWriter, r *http.Request) {
+	slug, ok := s.slugParam(w, r, "/source/")
+	if !ok {
+		return
+	}
+	page, err := s.svc.Page(r.Context(), slug)
+	if err == nil && !page.Public() && userFrom(r) == nil {
+		err = wiki.ErrNotFound
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if r.URL.Query().Get("download") == "1" {
+		name := strings.ReplaceAll(slug, "/", "_") + ".md"
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename*=UTF-8''`+url.PathEscape(name))
+		_, _ = w.Write([]byte(page.Source))
+		return
+	}
+	s.render(w, r, http.StatusOK, "source", "ソース: "+page.Title, page)
+}
+
+func (s *Server) random(w http.ResponseWriter, r *http.Request) {
+	slug, err := s.svc.RandomPage(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, wiki.URL(slug), http.StatusFound)
 }
 
 // ---- 履歴と差分 ----
@@ -504,7 +548,17 @@ func (s *Server) mediaList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, wiki.MaxMediaSize+1<<20)
+	asJSON := r.Header.Get("Accept") == "application/json" // 編集画面からの貼り付けとドロップ
+	reply := func(code int, v map[string]string) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(v)
+	}
 	fail := func(msg string) {
+		if asJSON {
+			reply(http.StatusUnprocessableEntity, map[string]string{"error": msg})
+			return
+		}
 		items, _ := s.svc.MediaList(r.Context(), 500)
 		s.render(w, r, http.StatusUnprocessableEntity, "media", "メディア", mediaData{Items: items, Error: msg})
 	}
@@ -521,6 +575,10 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	m, err := s.svc.SaveMedia(r.Context(), name, file, userFrom(r))
 	if err != nil {
 		fail(err.Error())
+		return
+	}
+	if asJSON {
+		reply(http.StatusOK, map[string]string{"name": m.Name})
 		return
 	}
 	http.Redirect(w, r, "/special/media?uploaded="+url.QueryEscape(m.Name), http.StatusSeeOther)

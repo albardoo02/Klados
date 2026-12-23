@@ -1,18 +1,20 @@
 {{define "main"}}{{with .Data}}
-<div class="page-head">
-  <h1>{{if .Page}}{{.Page.Title}}{{else}}{{.Slug}}{{end}}</h1>
-  <nav class="page-tabs">
-    {{- if $.User}}<a href="{{actionURL "edit" .Slug}}">{{if .Page}}編集{{else}}作成{{end}}</a>{{end}}
-    {{- if .Page}}<a href="{{actionURL "history" .Slug}}">履歴</a>{{end}}
-    {{- if and $.User .Page}}<a href="{{actionURL "move" .Slug}}">移動</a>{{end}}
-  </nav>
-</div>
+{{template "tabs" (tabs $.User .Slug "view" .Exists)}}
+<nav class="crumbs" aria-label="現在の位置"><a href="/">{{$.SiteTitle}}</a>{{range crumbs .Slug}} <span>›</span> <a href="{{pageURL .}}">{{.}}</a>{{end}} <span>›</span> <span>{{if .Page}}{{.Page.Title}}{{else}}{{.Slug}}{{end}}</span></nav>
+<h1 class="page-title">{{if .Page}}{{.Page.Title}}{{else}}{{.Slug}}{{end}}</h1>
+{{- if .Page}}
+<p class="page-meta">{{if .Page.IsPost}}<span>公開日: <time datetime="{{day .Page.PublishAt}}">{{day .Page.PublishAt}}</time></span>{{end}}<span>更新日: <a href="{{actionURL "history" .Slug}}">{{date .Page.UpdatedAt}}</a></span>{{with .Editor}}<span>最終更新: {{.}}</span>{{end}}</p>
+{{- end}}
 {{- if .RedirectFrom}}<p class="notice">（<a href="{{pageURL .RedirectFrom}}?redirect=no">{{.RedirectFrom}}</a> から転送）</p>{{end}}
 {{- if .Page}}
 {{- if .Page.Draft}}<p class="notice">このページは下書きです。ログインしている人だけが見られます。</p>{{end}}
 {{- if .Page.Scheduled}}<p class="notice">このページは {{date .Page.PublishAt}} に公開されます。それまではログインしている人だけが見られます。</p>{{end}}
-{{- if and .Page.IsPost .Page.Public}}<p class="meta"><time datetime="{{day .Page.PublishAt}}">{{day .Page.PublishAt}}</time></p>{{end}}
 {{- if .Page.RedirectTo}}<p class="notice">このページは <a href="{{pageURL .Page.RedirectTo}}">{{.Page.RedirectTo}}</a> へ転送します。</p>{{end}}
+{{- if .TOC}}
+<details class="page-toc"{{if le (len .TOC) 12}} open{{end}}><summary>目次</summary>
+  <ul>{{range .TOC}}<li class="toc-{{.Level}}"><a href="#{{.ID}}">{{.Text}}</a></li>{{end}}</ul>
+</details>
+{{- end}}
 <article class="content">
 {{.Page.HTML}}
 </article>
@@ -31,14 +33,13 @@
 {{- if .Page}}
 <footer class="page-foot">
   {{- if .Page.Categories}}
-  <p class="categories">カテゴリ: {{range $i, $c := .Page.Categories}}{{if $i}} / {{end}}<a href="{{pageURL (printf "Category:%s" $c)}}">{{$c}}</a>{{end}}</p>
+  <p class="categories"><span>カテゴリ</span>{{range $c := .Page.Categories}} <a class="pill" href="{{pageURL (printf "Category:%s" $c)}}">{{$c}}</a>{{end}}</p>
   {{- end}}
   {{- if .Backlinks}}
   <details class="backlinks"><summary>このページへのリンク（{{len .Backlinks}}）</summary>
     <ul>{{range .Backlinks}}<li><a href="{{pageURL .Slug}}">{{.Title}}</a></li>{{end}}</ul>
   </details>
   {{- end}}
-  <p class="updated">最終更新: {{date .Page.UpdatedAt}}</p>
 </footer>
 {{- end}}
 {{end}}{{end}}

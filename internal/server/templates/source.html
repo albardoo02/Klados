@@ -1,0 +1,5 @@
+{{define "main"}}{{with .Data}}
+{{template "tabs" (tabs $.User .Slug "source" true)}}
+<h1 class="page-title">{{.Title}} <small>のソース</small></h1>
+<pre class="source">{{.Source}}</pre>
+{{end}}{{end}}

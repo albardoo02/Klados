@@ -1,0 +1,26 @@
+{{define "main"}}{{with .Data}}
+<h1>サイトの設定</h1>
+{{- if .Saved}}<p class="notice">保存しました。</p>{{end}}
+{{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<form class="form" method="post" action="/special/settings">
+  <label>サイトの名前 <input type="text" name="title" value="{{.Title}}" maxlength="60" placeholder="{{.DefaultTitle}}"></label>
+  <label>説明 <input type="text" name="description" value="{{.Description}}" maxlength="200"></label>
+  <label>書体
+    <select name="font">
+      <option value=""{{if eq .Font ""}} selected{{end}}>標準</option>
+      <option value="mono"{{if eq .Font "mono"}} selected{{end}}>等幅（JetBrains Mono）</option>
+      <option value="serif"{{if eq .Font "serif"}} selected{{end}}>明朝</option>
+    </select>
+  </label>
+  <fieldset>
+    <legend>基調の色</legend>
+    <label class="check"><input type="checkbox" name="use_accent" value="1"{{if .Accent}} checked{{end}}> 色を指定する</label>
+    <input type="color" name="accent" value="{{or .Accent "#3b82f6"}}" aria-label="基調の色">
+  </fieldset>
+  <label>ロゴ（メディアにある画像の名前） <input type="text" name="logo" value="{{.Logo}}" list="media-names" placeholder="省略時は標準のアイコン"></label>
+  <label>共有したときに出る画像（横 1200 × 縦 630 くらい） <input type="text" name="share_image" value="{{.ShareImage}}" list="media-names"></label>
+  <datalist id="media-names">{{range .Media}}{{if ne .MIME "application/pdf"}}<option value="{{.Name}}">{{end}}{{end}}</datalist>
+  <button type="submit">保存</button>
+</form>
+<p class="meta">左メニューは <a href="{{actionURL "edit" "Klados:Sidebar"}}">Klados:Sidebar</a> というページで編集します。見出しが区切り、入れ子の箇条書きが開閉できる項目になります。</p>
+{{end}}{{end}}

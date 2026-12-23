@@ -39,6 +39,8 @@ var (
 	ErrBadLogin    = errors.New("名前かパスワードが違います")
 	ErrBadUserName = errors.New("名前は 1〜32 文字で、空白や記号 / # ? を含めないでください")
 	ErrWeakPass    = errors.New("パスワードは 10 文字以上にしてください")
+	ErrLongPass    = errors.New("パスワードが長すぎます（72 バイトまで）")
+	ErrBadRole     = errors.New("権限は admin か editor です")
 	ErrNoUser      = errors.New("その名前の利用者はいません")
 	ErrUserExists  = errors.New("同じ名前の利用者がすでにいます")
 )
@@ -52,11 +54,11 @@ func (s *Service) CreateUser(ctx context.Context, name, password string, role Ro
 	if n := utf8.RuneCountInString(name); n == 0 || n > 32 || strings.ContainsAny(name, " \t/#?") {
 		return nil, ErrBadUserName
 	}
-	if utf8.RuneCountInString(password) < 10 {
-		return nil, ErrWeakPass
+	if err := checkPassword(password); err != nil {
+		return nil, err
 	}
 	if role != RoleAdmin && role != RoleEditor {
-		return nil, errors.New("権限は admin か editor です")
+		return nil, ErrBadRole
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -75,10 +77,51 @@ func (s *Service) CreateUser(ctx context.Context, name, password string, role Ro
 	return &User{ID: id, Name: name, Role: role, CreatedAt: now}, nil
 }
 
+func checkPassword(p string) error {
+	switch {
+	case utf8.RuneCountInString(p) < 10:
+		return ErrWeakPass
+	case len(p) > 72: // bcrypt の上限
+		return ErrLongPass
+	}
+	return nil
+}
+
+// UserByName は名前から利用者を返す
+func (s *Service) UserByName(ctx context.Context, name string) (*User, error) {
+	var u User
+	var created string
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, role, created_at FROM users WHERE name = ?`, name).Scan(&u.ID, &u.Name, &u.Role, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNoUser
+	}
+	u.CreatedAt = parseTime(created)
+	return &u, err
+}
+
+// HasPassword はパスワードでログインできる利用者かを返す（外部ログインだけの利用者は false）
+func (s *Service) HasPassword(ctx context.Context, id int64) (bool, error) {
+	var ok bool
+	err := s.db.QueryRowContext(ctx, `SELECT password_hash <> '' FROM users WHERE id = ?`, id).Scan(&ok)
+	return ok, err
+}
+
+// ChangePassword は今のパスワードを確かめてから変え、新しいセッションのトークンを返す。ほかの端末のログインは切れる
+func (s *Service) ChangePassword(ctx context.Context, name, current, next string) (string, error) {
+	if _, _, err := s.Login(ctx, name, current); err != nil {
+		return "", err
+	}
+	if err := s.SetPassword(ctx, name, next); err != nil {
+		return "", err
+	}
+	token, _, err := s.Login(ctx, name, next)
+	return token, err
+}
+
 // SetPassword はパスワードを変え、その利用者のログインをすべて切る
 func (s *Service) SetPassword(ctx context.Context, name, password string) error {
-	if utf8.RuneCountInString(password) < 10 {
-		return ErrWeakPass
+	if err := checkPassword(password); err != nil {
+		return err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -98,7 +141,7 @@ func (s *Service) SetPassword(ctx context.Context, name, password string) error 
 // SetRole は利用者の権限を変える
 func (s *Service) SetRole(ctx context.Context, name string, role Role) error {
 	if role != RoleAdmin && role != RoleEditor {
-		return errors.New("権限は admin か editor です")
+		return ErrBadRole
 	}
 	return s.updateUser(ctx, `UPDATE users SET role = ? WHERE name = ?`, string(role), name)
 }
@@ -207,7 +250,7 @@ func (s *Service) LoginExternal(ctx context.Context, id Identity) (string, *User
 		role = RoleEditor
 	}
 	if role != RoleAdmin && role != RoleEditor {
-		return "", nil, errors.New("権限は admin か editor です")
+		return "", nil, ErrBadRole
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

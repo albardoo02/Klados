@@ -27,7 +27,8 @@ klados serve -data ./data -addr :8080 -title "私の Wiki"
 - HTTPS のリバースプロキシ（Caddy など）の後ろで公開するときは `-secure-cookie` と `-trusted-proxies プロキシのIP`（同じマシンなら `127.0.0.1`）を付けてください。
   後者が無いと、全員が同じ IP に見えて、ログイン回数の制限が全員分まとめて数えられます。
 - コンテナでも動きます。Kubernetes での動かし方は [docs/kubernetes.md](docs/kubernetes.md) にあります（Pod は 1 つだけ）。
-- 編集者は `klados user add -role editor 名前` で追加します。誰でも読めて、ログインした人だけが編集できます。
+- サイトの名前・色・書体・ロゴは、右上の自分の名前から「サイトの設定」で変えます。
+- 編集者は「利用者」の画面か `klados user add -role editor 名前` で追加します。誰でも読めて、ログインした人だけが編集できます。
 - 身内だけで使うときは `-private` を付けると、ログインした人だけが見られます。ログインした人は全員編集もできます。
 - 削除したページはゴミ箱に入り、管理者が履歴ごと戻せます。過去の版には、履歴から版を開いて戻せます。
 - お知らせやブログは「記事」として書けます。先頭に `type: post` と書くと、`::posts` の一覧と RSS（`/feed.xml`）に載ります。
@@ -36,7 +37,7 @@ klados serve -data ./data -addr :8080 -title "私の Wiki"
   保存してよい画像かは、相手のサイトの規約を確認してください。
 - 権限の変更は `klados user role -role admin 名前`、削除は `klados user remove 名前` です。
 - 時刻はサーバーのタイムゾーンで表示します。変えるときは環境変数 `TZ=Asia/Tokyo` などを指定してください。
-- 左側のメニューは `Klados:Sidebar` というページを作ると表示されます。トップページは `index` です。
+- 左側のメニューは `Klados:Sidebar` というページを作ると表示されます。見出しが区切り、入れ子の箇条書きが開閉できる項目になります。トップページは `index` です。
 
 ## 方針
 

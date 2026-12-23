@@ -1,15 +1,28 @@
 {{define "main"}}{{with .Data}}
-<div class="page-head">
-  <h1>{{if .Exists}}編集{{else}}作成{{end}}: {{.Slug}}</h1>
-  <nav class="page-tabs">{{if .Exists}}<a href="{{pageURL .Slug}}">表示</a><a href="{{actionURL "history" .Slug}}">履歴</a>{{end}}</nav>
-</div>
+{{template "tabs" (tabs $.User .Slug "edit" .Exists)}}
+<h1 class="page-title">{{if .Exists}}編集{{else}}作成{{end}}: {{.Slug}}</h1>
 {{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{- if .Message}}<p class="notice">{{.Message}} <a href="{{pageURL .Slug}}">ページを見る</a></p>{{end}}
 {{- if .Issues}}
 <ul class="issues">{{range .Issues}}<li>{{.Line}} 行目: {{.Message}}</li>{{end}}</ul>
 {{- end}}
-<form class="editor" method="post" action="{{actionURL "edit" .Slug}}" data-preview="/preview">
+<form class="editor" method="post" action="{{actionURL "edit" .Slug}}" data-preview="/preview" data-upload="/special/media">
   <input type="hidden" name="base_revision" value="{{.BaseRevision}}">
+  <div class="toolbar" role="toolbar" aria-label="書式">
+    <button type="button" data-insert="heading" title="見出し">見出し</button>
+    <button type="button" data-insert="bold" title="太字（Ctrl+B）"><b>太字</b></button>
+    <button type="button" data-insert="mark" title="マーカー"><mark>強調</mark></button>
+    <select data-insert="color" aria-label="文字の色"><option value="">文字の色</option><option value="red">赤</option><option value="orange">橙</option><option value="green">緑</option><option value="blue">青</option><option value="purple">紫</option><option value="gray">灰</option></select>
+    <button type="button" data-insert="wikilink" title="ほかのページへのリンク">ページへのリンク</button>
+    <button type="button" data-insert="link" title="外部へのリンク">外部リンク</button>
+    <button type="button" data-insert="list" title="箇条書き">箇条書き</button>
+    <button type="button" data-insert="table" title="表">表</button>
+    <button type="button" data-insert="note" title="注意書き">注意書き</button>
+    <button type="button" data-insert="details" title="折りたたみ">折りたたみ</button>
+    <button type="button" data-insert="image" title="画像を選ぶ（貼り付けとドロップもできます）">画像</button>
+    <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+    <span class="toolbar-status" role="status"></span>
+  </div>
   <div class="editor-panes">
     <textarea name="source" spellcheck="false" aria-label="本文">{{.Source}}</textarea>
     <div class="editor-preview" aria-live="polite"></div>

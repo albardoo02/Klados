@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"html/template"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -125,7 +126,7 @@ func TestEditFlowAndPermissions(t *testing.T) {
 	expect(t, res, http.StatusSeeOther)
 	res, body = anon.get("/wiki/index")
 	expect(t, res, http.StatusOK)
-	if !strings.Contains(body, "<h1>トップ</h1>") || !strings.Contains(body, "wikilink-new") || strings.Contains(body, ">編集<") {
+	if !strings.Contains(body, `<h1 class="page-title">トップ</h1>`) || !strings.Contains(body, "wikilink-new") || strings.Contains(body, ">編集<") {
 		t.Errorf("view:\n%s", body)
 	}
 
@@ -552,4 +553,141 @@ func TestShortURL(t *testing.T) {
 	if loc := res.Header.Get("Location"); strings.HasPrefix(loc, "//") {
 		t.Errorf("open redirect: %s", loc)
 	}
+}
+
+func TestSidebarTree(t *testing.T) {
+	in := template.HTML("<h2 id=\"a\">鯖</h2>\n<ul>\n<li><a href=\"/wiki/life\">Life</a>\n<ul>\n<li>案内\n<ul>\n<li><a href=\"/wiki/x\">X</a></li>\n</ul>\n</li>\n</ul>\n</li>\n<li>別\n<ul><li>&lt;b&gt;</li></ul></li>\n<li><a href=\"/wiki/y\">Y</a></li></ul>")
+	got := strings.ReplaceAll(string(sidebarTree(in, "/wiki/x")), "\n", "")
+	for _, want := range []string{
+		`<li><details open=""><summary><a href="/wiki/life">Life</a></summary><ul><li><details open=""><summary>案内</summary><ul><li><a href="/wiki/x" aria-current="page">X</a></li>`,
+		`<li><details><summary>別</summary><ul><li>&lt;b&gt;</li></ul></details></li>`,
+		`<li><a href="/wiki/y">Y</a></li>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s\nin %s", want, got)
+		}
+	}
+	if out := sidebarTree(in, ""); strings.Contains(string(out), "open") || strings.Contains(string(out), "aria-current") {
+		t.Errorf("nothing is current: %s", out)
+	}
+}
+
+func TestSettingsPage(t *testing.T) {
+	admin, anon, svc := newTestServerWith(t, Options{SiteTitle: "既定", BaseURL: "https://example.com"})
+	ctx := context.Background()
+	if _, err := svc.SaveMedia(ctx, "ロゴ.png", bytes.NewReader(png1x1), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Save(ctx, wiki.SaveInput{Slug: "技/炎", Source: "熱い <b>技</b>です\n## 一\n## 二\n### 三\n## 四\n", UserName: "書いた人"}); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := anon.get("/special/settings")
+	expect(t, res, http.StatusForbidden)
+	res, _ = anon.post("/special/settings", url.Values{"title": {"乗っ取り"}})
+	expect(t, res, http.StatusForbidden)
+	admin.login()
+	good := url.Values{"title": {"新しい名前"}, "description": {"\"説明\"です"}, "font": {"mono"}, "use_accent": {"1"}, "accent": {"#3b82f6"}, "logo": {"media/ロゴ.png"}, "share_image": {"ロゴ.png"}}
+	for k, v := range map[string]string{"accent": "red;}body{display:none", "logo": "無い.png", "font": "x"} {
+		bad := url.Values{}
+		for a, b := range good {
+			bad[a] = b
+		}
+		bad.Set(k, v)
+		res, _ = admin.post("/special/settings", bad)
+		expect(t, res, http.StatusUnprocessableEntity)
+	}
+	res, _ = admin.post("/special/settings", good)
+	expect(t, res, http.StatusSeeOther)
+	res, _ = admin.get("/special/settings")
+	expect(t, res, http.StatusOK)
+	res, body := anon.get(wiki.URL("技/炎"))
+	expect(t, res, http.StatusOK)
+	logo := url.PathEscape("ロゴ.png")
+	for _, want := range []string{
+		"<title>炎 - 新しい名前</title>", `data-font="mono"`, "<style>:root{--accent:#3b82f6}</style>", `<img src="/media/` + logo,
+		`content="https://example.com/media/` + logo, `<meta name="description" content="熱い 技 です`, `<a href="` + wiki.URL("技") + `">技</a>`, "最終更新: 書いた人", `<li class="toc-3">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s in\n%s", want, body)
+		}
+	}
+	res, body = anon.get("/wiki/index")
+	expect(t, res, http.StatusNotFound)
+	if !strings.Contains(body, "というページはまだありません") {
+		t.Errorf("missing page:\n%s", body)
+	}
+	res, body = anon.get("/source/" + url.PathEscape("技") + "/" + url.PathEscape("炎") + "?download=1")
+	expect(t, res, http.StatusOK)
+	if !strings.HasPrefix(body, "熱い <b>") || !strings.HasPrefix(res.Header.Get("Content-Disposition"), "attachment") {
+		t.Errorf("download: %v %s", res.Header, body)
+	}
+	res, _ = anon.get("/special/random")
+	if res.StatusCode != http.StatusFound || res.Header.Get("Location") != wiki.URL("技/炎") {
+		t.Errorf("random: %d %s", res.StatusCode, res.Header.Get("Location"))
+	}
+}
+
+func TestSourceHidesDrafts(t *testing.T) {
+	_, anon, svc := newTestServer(t)
+	if _, err := svc.Save(context.Background(), wiki.SaveInput{Slug: "秘密", Source: "---\ndraft: true\n---\nx\n", UserName: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"", "?download=1"} {
+		res, _ := anon.get("/source/" + url.PathEscape("秘密") + q)
+		expect(t, res, http.StatusNotFound)
+	}
+	res, _ := anon.get("/special/random")
+	expect(t, res, http.StatusNotFound)
+}
+
+func TestUsersAndAccount(t *testing.T) {
+	admin, other, svc := newTestServer(t)
+	res, _ := other.get("/special/users")
+	expect(t, res, http.StatusForbidden)
+	res, _ = other.post("/special/users", url.Values{"action": {"add"}, "name": {"x"}, "password": {"long enough pw"}, "role": {"admin"}})
+	expect(t, res, http.StatusForbidden)
+	admin.login()
+	do := func(code int, kv ...string) string {
+		t.Helper()
+		v := url.Values{}
+		for i := 0; i < len(kv); i += 2 {
+			v.Set(kv[i], kv[i+1])
+		}
+		res, body := admin.post("/special/users", v)
+		expect(t, res, code)
+		return body
+	}
+	do(http.StatusUnprocessableEntity, "action", "add", "name", "ed", "password", "short", "role", "editor")
+	do(http.StatusUnprocessableEntity, "action", "add", "name", "ed", "password", strings.Repeat("あ", 30), "role", "editor")
+	do(http.StatusUnprocessableEntity, "action", "add", "name", "ed", "password", "long enough pw", "role", "root")
+	do(http.StatusOK, "action", "add", "name", "ed", "password", "long enough pw", "role", "editor")
+	do(http.StatusUnprocessableEntity, "action", "add", "name", "ED", "password", "long enough pw", "role", "editor")
+	// 自分は消せないし、降格もできない（大文字小文字を変えても）
+	for _, n := range []string{"admin", "ADMIN"} {
+		do(http.StatusUnprocessableEntity, "action", "remove", "name", n)
+		do(http.StatusUnprocessableEntity, "action", "role", "name", n, "role", "editor")
+	}
+
+	res, _ = other.post("/login", url.Values{"name": {"ed"}, "password": {"long enough pw"}})
+	expect(t, res, http.StatusSeeOther)
+	res, _ = other.get("/special/users") // 編集者は利用者を管理できない
+	expect(t, res, http.StatusForbidden)
+	res, _ = other.get("/special/settings")
+	expect(t, res, http.StatusForbidden)
+	res, _ = other.post("/account", url.Values{"current": {"wrong password"}, "password": {"another good pw"}, "password2": {"another good pw"}})
+	expect(t, res, http.StatusUnprocessableEntity)
+	res, _ = other.post("/account", url.Values{"current": {"long enough pw"}, "password": {"another good pw"}, "password2": {"typo typo typo"}})
+	expect(t, res, http.StatusUnprocessableEntity)
+	res, _ = other.post("/account", url.Values{"current": {"long enough pw"}, "password": {"another good pw"}, "password2": {"another good pw"}})
+	expect(t, res, http.StatusOK)
+	res, _ = other.get("/account") // 変えた本人はログインしたまま
+	expect(t, res, http.StatusOK)
+	if _, _, err := svc.Login(context.Background(), "ed", "long enough pw"); err == nil {
+		t.Error("the old password still works")
+	}
+	do(http.StatusOK, "action", "password", "name", "ed", "password", "reset by admin")
+	res, _ = other.get("/account")
+	expect(t, res, http.StatusSeeOther)
+	do(http.StatusOK, "action", "role", "name", "ed", "role", "admin")
+	do(http.StatusOK, "action", "remove", "name", "ed")
 }
