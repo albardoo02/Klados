@@ -161,6 +161,9 @@ func (s *Service) Restore(ctx context.Context, id int64, user *User) (string, er
 	if err := s.index(ctx, tx, pageID, m.Title, res.HTML, res.Links, m.Categories); err != nil {
 		return "", err
 	}
+	if err := saveForms(ctx, tx, pageID, doc); err != nil {
+		return "", err
+	}
 	if err := s.rerenderLinkers(ctx, tx, slug); err != nil {
 		return "", err
 	}

@@ -53,6 +53,12 @@ type Host interface {
 	AddEditPolicy(EditPolicy)
 	// OnSaved は保存後に非同期で呼ばれる関数を加える（klados load での取り込みでは呼ばれない）
 	OnSaved(func(context.Context, SavedEvent))
+	// RegisterEvent は、知らせられる出来事の種類を加える。「通知」の画面で選べるようになる
+	RegisterEvent(EventKind)
+	// Emit は出来事を知らせる。送り先と文面は、管理者が「通知」の画面で決める
+	Emit(context.Context, Event)
+	// OnEvent はすべての出来事（フォームの受信など）で、非同期に呼ばれる関数を加える
+	OnEvent(func(context.Context, Event))
 }
 
 // 利用者とページ
@@ -61,6 +67,9 @@ type (
 	Role           = wiki.Role
 	Page           = wiki.Page
 	SavedEvent     = wiki.SavedEvent
+	Event          = wiki.Event
+	EventKind      = wiki.EventKind
+	EventField     = wiki.Field
 	Identity       = wiki.Identity
 	EditPolicy     = wiki.EditPolicy
 	EditPolicyFunc = wiki.EditPolicyFunc

@@ -307,10 +307,10 @@ func TestWebhooks(t *testing.T) {
 	n := StartNotifier(e.svc, Options{SiteTitle: "既定", BaseURL: "https://example.com/", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	var waits []time.Duration
 	n.wait = func(_ context.Context, d time.Duration) { waits = append(waits, d) }
-	if err := e.svc.SaveWebhook(ctx, wiki.Webhook{Name: "x", URL: "http://example.com", Format: "json", OnUpdate: true}); err == nil {
+	if err := e.svc.SaveWebhook(ctx, wiki.Webhook{Name: "x", URL: "http://example.com", Format: "json", Filter: wiki.EventFilter{Events: []string{"update"}}}); err == nil {
 		t.Error("http URL accepted")
 	}
-	if err := e.svc.SaveWebhook(ctx, wiki.Webhook{Name: "全部", URL: hook.URL + "/secret-token", Format: "discord", OnPublish: true, OnUpdate: true, OnDelete: true, Enabled: true}); err != nil {
+	if err := e.svc.SaveWebhook(ctx, wiki.Webhook{Name: "全部", URL: hook.URL + "/secret-token", Format: "discord", Filter: wiki.EventFilter{Events: []string{"publish", "update", "delete"}}, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	last := func() wiki.Webhook { h, _ := e.svc.Webhooks(ctx); return h[0] }
@@ -360,7 +360,7 @@ func TestWebhooks(t *testing.T) {
 		Embeds []struct{ Title, URL, Description string }
 		Allow  struct{ Parse []string } `json:"allowed_mentions"`
 	}
-	if err := json.Unmarshal([]byte(out[0]), &d); err != nil || d.Embeds[0].Title != "更新: @everyone 題" || d.Embeds[0].URL != "https://example.com/wiki/a" || d.Embeds[0].Description != "直した" || d.Allow.Parse == nil {
+	if err := json.Unmarshal([]byte(out[0]), &d); err != nil || d.Embeds[0].Title != "公開中のページが更新された: @everyone 題" || d.Embeds[0].URL != "https://example.com/wiki/a" || d.Embeds[0].Description != "直した" || d.Allow.Parse == nil {
 		t.Errorf("payload %v: %s", err, out[0])
 	}
 	if len(waits) != 1 || waits[0] != 1500*time.Millisecond || last().LastError != "" {
@@ -378,7 +378,7 @@ func TestWebhooks(t *testing.T) {
 	}
 	flush(0)
 	save("draft", "公開\n")
-	if out = flush(1); !strings.Contains(out[0], "公開: draft") {
+	if out = flush(1); !strings.Contains(out[0], "ページが公開された: draft") {
 		t.Errorf("publishing a draft: %s", out[0])
 	}
 	time.Sleep(time.Until(soon) + 1100*time.Millisecond)
@@ -387,13 +387,13 @@ func TestWebhooks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if out = flush(1); !strings.Contains(out[0], "公開: booked") {
+	if out = flush(1); !strings.Contains(out[0], "ページが公開された: booked") {
 		t.Errorf("scheduled: %s", out[0])
 	}
 	if err := e.svc.Delete(ctx, "a", nil); err != nil {
 		t.Fatal(err)
 	}
-	if out = flush(1); !strings.Contains(out[0], "削除: ") || strings.Contains(out[0], `"url"`) {
+	if out = flush(1); !strings.Contains(out[0], "削除された: ") || strings.Contains(out[0], `"url"`) {
 		t.Errorf("delete: %s", out[0])
 	}
 
@@ -414,15 +414,223 @@ func TestWebhooks(t *testing.T) {
 }
 
 func TestPayloadFormats(t *testing.T) {
-	v := notice{Event: "update", Title: "<!here>|題", Page: "a", URL: "https://e.com/wiki/a", User: "u", Site: "S"}
-	b, _ := payload("slack", v)
-	var s struct{ Text string }
-	if err := json.Unmarshal(b, &s); err != nil || s.Text != "[S] 更新: <https://e.com/wiki/a|&lt;!here&gt;¦題>（u）" {
-		t.Errorf("slack: %s", b)
+	ev := wiki.Event{Kind: "form", Title: "<!here>|題", Page: "a", User: "@everyone", Form: "contact", Fields: []wiki.Field{{Name: "mail", Label: "メール", Value: "<@123> \"x\"\n二行目"}, {Name: "e", Label: "空"}}}
+	v := notice{Event: ev, Label: "届いた", URL: "https://e.com/wiki/a", Site: "S"}
+	get := func(h wiki.Webhook) map[string]any {
+		t.Helper()
+		b, err := payload(h, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("%v: %s", err, b)
+		}
+		return out
 	}
-	b, _ = payload("json", v)
-	if !strings.Contains(string(b), `"event":"update"`) || !strings.Contains(string(b), `"page":"a"`) {
-		t.Errorf("json: %s", b)
+	if s := get(wiki.Webhook{Format: "slack"})["text"]; s != "[S] 届いた: <https://e.com/wiki/a|&lt;!here&gt;¦題>（@everyone）\n*メール*: &lt;@123&gt; \"x\"\n二行目" {
+		t.Errorf("slack: %q", s)
+	}
+	if o := get(wiki.Webhook{Format: "json"}); o["event"] != "form" || o["form"] != "contact" || len(o["fields"].([]any)) != 2 {
+		t.Errorf("json: %v", o)
+	}
+	// 標準の形では、どこに何が書かれていても呼び出しにならない
+	o := get(wiki.Webhook{Format: "discord"})
+	if len(o["allowed_mentions"].(map[string]any)["parse"].([]any)) != 0 || len(o["embeds"].([]any)[0].(map[string]any)["fields"].([]any)) != 1 {
+		t.Errorf("discord: %v", o)
+	}
+	// 文面に書いた呼び出しは効き、差し込んだ値の中のものは効かない
+	o = get(wiki.Webhook{Format: "discord", Sender: "受付", Message: "<@&9> {title} {user} {field:mail} {field:無い}{unknown}"})
+	c := o["content"].(string)
+	if o["username"] != "受付" || !strings.HasPrefix(c, "<@&9> ") || strings.Contains(c, "@everyone") || strings.Contains(c, "<@123>") || !strings.HasSuffix(c, "{unknown}") {
+		t.Errorf("discord message: %q", c)
+	}
+	if o = get(wiki.Webhook{Format: "json", Message: `{"a": ["{field:メール}", "{fields}"], "n": 1}`}); o["a"].([]any)[0] != "<@123> \"x\"\n二行目" {
+		t.Errorf("json message: %v", o)
+	}
+}
+
+func TestWebhookFilters(t *testing.T) {
+	e := newAccessEnv(t)
+	ctx := context.Background()
+	add := func(name string, f wiki.EventFilter) {
+		t.Helper()
+		if err := e.svc.SaveWebhook(ctx, wiki.Webhook{Name: name, URL: "https://example.com/x", Format: "discord", Filter: f, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("all", wiki.EventFilter{Events: []string{"update", "form"}})
+	add("news", wiki.EventFilter{Events: []string{"update"}, Pages: []string{"news/*", "index"}})
+	add("cat", wiki.EventFilter{Events: []string{"update", "form"}, Categories: []string{"重要"}})
+	add("apply", wiki.EventFilter{Events: []string{"form"}, Forms: []string{"apply"}})
+	for _, c := range []struct {
+		ev   wiki.Event
+		want string
+	}{
+		{wiki.Event{Kind: "update", Page: "a"}, "all"}, {wiki.Event{Kind: "update", Page: "news/1"}, "all news"}, {wiki.Event{Kind: "update", Page: "index2"}, "all"},
+		{wiki.Event{Kind: "update", Page: "index", Categories: []string{"x", "重要"}}, "all news cat"}, {wiki.Event{Kind: "delete", Page: "index"}, ""},
+		{wiki.Event{Kind: "form", Page: "a", Form: "apply"}, "all cat apply"}, {wiki.Event{Kind: "form", Page: "a", Form: "contact"}, "all cat"},
+	} {
+		hooks, err := e.svc.WebhooksFor(ctx, c.ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, h := range hooks {
+			got = append(got, h.Name)
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%+v -> %v, want %s", c.ev, got, c.want)
+		}
+	}
+	for _, bad := range []wiki.Webhook{
+		{Name: "x", URL: "https://e.com", Format: "json", Filter: wiki.EventFilter{Events: []string{"nope"}}},
+		{Name: "x", URL: "https://e.com", Format: "json", Filter: wiki.EventFilter{Events: []string{"form"}}, Message: `{"a": {title}}`},
+		{Name: "x", URL: "https://e.com", Format: "json"},
+	} {
+		if err := e.svc.SaveWebhook(ctx, bad); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	if !e.svc.RegisterEvent(wiki.EventKind{Kind: "door", Label: "ドアが開いた"}) || e.svc.RegisterEvent(wiki.EventKind{Kind: "form", Label: "x"}) {
+		t.Error("registering events")
+	}
+	admin := e.client()
+	admin.login()
+	if _, body := admin.get("/special/webhooks"); !strings.Contains(body, "ドアが開いた") || !strings.Contains(body, "news/*") {
+		t.Errorf("webhooks page:\n%s", body)
+	}
+}
+
+func TestForms(t *testing.T) {
+	admin, anon, svc := newTestServer(t)
+	ctx := context.Background()
+	var events []wiki.Event
+	var mu sync.Mutex
+	svc.OnEvent(func(_ context.Context, ev wiki.Event) { mu.Lock(); events = append(events, ev); mu.Unlock() })
+	const src = ":::::form[問い合わせ]{name=\"contact\" thanks=\"受け取りました <b>\"}\n案内の文\n\n::::columns\n:::column\n::field[お名前]{required}\n:::\n:::column\n::field[メール]{type=\"email\" name=\"mail\" required}\n:::\n::::\n\n" +
+		"::field[種類]{type=\"select\" options=\"質問, 相談\"}\n\n::field[好き]{type=\"checkbox\" options=\"赤,青\"}\n\n::field[同意]{type=\"checkbox\" required}\n\n::field[本文]{type=\"textarea\"}\n:::::\n"
+	res, err := svc.Save(ctx, wiki.SaveInput{Slug: "問合せ", Source: src, UserName: "t"})
+	if err != nil || len(res.Issues) != 0 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	_, body := anon.get(wiki.URL("問合せ"))
+	for _, want := range []string{`action="/forms/contact"`, `name="f.お名前" maxlength="500" required`, `type="email" name="f.mail"`, "<option>相談</option>", `name="f.好き" value="青"`, `<textarea name="f.本文"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s in\n%s", want, body)
+		}
+	}
+	good := func() url.Values {
+		return url.Values{"f.お名前": {"太郎"}, "f.mail": {"a@example.com"}, "f.種類": {"相談"}, "f.好き": {"赤", "青"}, "f.同意": {"はい"}, "f.本文": {"=1+1\r\n<script>"}, "f.余計": {"x"}}
+	}
+	for k, v := range map[string][]string{"f.お名前": {" "}, "f.mail": {"違う"}, "f.種類": {"無い選択肢"}, "f.好き": {"緑"}, "f.同意": nil, "f.本文": {strings.Repeat("あ", 5001)}} {
+		f := good()
+		f[k] = v
+		r, body := anon.post("/forms/contact", f)
+		if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "直してください") {
+			t.Errorf("%s=%.20v: %d", k, v, r.StatusCode)
+		}
+	}
+	trap := good()
+	trap.Set("_website", "https://spam.example")
+	r, _ := anon.post("/forms/contact", trap)
+	expect(t, r, http.StatusSeeOther)
+	if x, _ := svc.Submissions(ctx, wiki.SubmissionQuery{All: true, Limit: 10}); len(x) != 0 {
+		t.Fatalf("stored bad input: %+v", x)
+	}
+	r, _ = anon.post("/forms/contact", good())
+	expect(t, r, http.StatusSeeOther)
+	r, body = anon.get(r.Header.Get("Location"))
+	expect(t, r, http.StatusOK)
+	if !strings.Contains(body, "受け取りました &lt;b&gt;") {
+		t.Errorf("thanks:\n%s", body)
+	}
+	svc.Wait()
+	mu.Lock()
+	if len(events) != 1 || events[0].Form != "contact" || len(events[0].Fields) != 6 || events[0].Fields[3].Value != "赤、青" || events[0].Fields[1].Name != "mail" {
+		t.Errorf("events = %+v", events)
+	}
+	mu.Unlock()
+
+	for _, p := range []string{"/special/inbox", "/special/inbox.csv"} {
+		r, _ = anon.get(p)
+		expect(t, r, http.StatusForbidden)
+	}
+	r, _ = anon.post("/special/inbox", url.Values{"action": {"delete"}, "id": {"1"}})
+	expect(t, r, http.StatusForbidden)
+	admin.login()
+	r, body = admin.get("/special/inbox")
+	expect(t, r, http.StatusOK)
+	if !strings.Contains(body, "a@example.com") || strings.Contains(body, "<script>\n") || !strings.Contains(body, "&lt;script&gt;") || !strings.Contains(body, `class="count"`) || strings.Contains(body, "余計") {
+		t.Errorf("inbox:\n%s", body)
+	}
+	if _, body = admin.get("/special/inbox.csv"); !strings.Contains(body, "'=1+1") || !strings.HasPrefix(body, "\ufeff日時,") {
+		t.Errorf("csv:\n%s", body)
+	}
+	admin.post("/special/inbox", url.Values{"action": {"done"}, "id": {"1"}})
+	if n, _ := svc.PendingSubmissions(ctx); n != 0 {
+		t.Errorf("pending = %d", n)
+	}
+	admin.post("/special/inbox", url.Values{"action": {"delete"}, "id": {"1"}})
+	if x, _ := svc.Submissions(ctx, wiki.SubmissionQuery{All: true, Limit: 10}); len(x) != 0 {
+		t.Error("not deleted")
+	}
+
+	// 編集画面の見本は動かないようにする
+	_, body = admin.post("/preview", url.Values{"source": {src}})
+	if strings.Contains(body, "<form") || strings.Contains(body, ` name="f.`) || strings.Contains(body, `type="submit"`) || !strings.Contains(body, `<div class="k-form">`) {
+		t.Errorf("preview:\n%s", body)
+	}
+	// 下書きに戻したフォームと、無いフォームには送れない
+	if _, err := svc.Save(ctx, wiki.SaveInput{Slug: "問合せ", Source: "---\ndraft: true\n---\n" + src, UserName: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = anon.post("/forms/contact", good())
+	expect(t, r, http.StatusNotFound)
+	// 送りすぎを止める
+	if _, err := svc.Save(ctx, wiki.SaveInput{Slug: "問合せ", Source: src, UserName: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	last := 0
+	for range 12 {
+		r, _ = anon.post("/forms/contact", good())
+		last = r.StatusCode
+	}
+	if last != http.StatusTooManyRequests {
+		t.Errorf("no limit: %d", last)
+	}
+}
+
+func TestTheme(t *testing.T) {
+	admin, anon, svc := newTestServer(t)
+	admin.login()
+	v := url.Values{"use_colors": {"1"}, "background": {"#fffdf7"}, "text_color": {"#222222"}, "radius": {"12"}, "width": {"narrow"}, "headings": {"bar"}, "header": {"accent"}, "space": {"roomy"}, "css": {".x{color:red}</style><script>"}}
+	for k, bad := range map[string]string{"background": "red;}", "radius": "99", "width": "x\" onload=\"", "headings": "?", "dark": "on"} {
+		b := url.Values{}
+		for a, c := range v {
+			b[a] = c
+		}
+		b.Set(k, bad)
+		r, _ := admin.post("/special/settings", b)
+		expect(t, r, http.StatusUnprocessableEntity)
+	}
+	r, _ := admin.post("/special/settings", v)
+	expect(t, r, http.StatusSeeOther)
+	_, body := anon.get("/wiki/index")
+	for _, want := range []string{"--radius:12px", "--bg:#fffdf7", `data-width="narrow"`, `data-headings="bar"`, `href="/custom.css?v=`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s in\n%.2500s", want, body)
+		}
+	}
+	if strings.Contains(body, "<script>.") || strings.Contains(body, ".x{color") {
+		t.Error("custom CSS is written into the page")
+	}
+	r, body = anon.get("/custom.css")
+	if r.Header.Get("Content-Type") != "text/css; charset=utf-8" || !strings.HasPrefix(body, ".x{color:red}") {
+		t.Errorf("custom.css: %v %s", r.Header, body)
+	}
+	if st, _ := svc.Settings(context.Background()); st.Accent != "" {
+		t.Errorf("accent = %q", st.Accent)
 	}
 }
 

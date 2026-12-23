@@ -1,0 +1,8 @@
+{{define "main"}}{{with .Data}}
+<h1 class="page-title">{{.Title}}</h1>
+{{- if .Problems}}
+<div class="error"><p>送信できませんでした。次のところを直してください。</p><ul>{{range .Problems}}<li>{{.}}</li>{{end}}</ul></div>
+<p>ブラウザの「戻る」を押すと、書いた内容が残ったまま戻れます。</p>
+{{- else}}<p class="notice">{{.Thanks}}</p>{{end}}
+<p><a class="button" href="{{.Back}}">元のページへ</a></p>
+{{end}}{{end}}

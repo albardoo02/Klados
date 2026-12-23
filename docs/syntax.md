@@ -83,7 +83,25 @@ updated: "2026-02-03T04:05:06Z"
 | `button` | リーフ | `href`（必須）、`style`（primary / secondary）。ラベルは文字 |
 | `embed` | リーフ | `src`（YouTube の URL のみ）。ラベルは題 |
 | `posts` | リーフ | `category`、`limit`（1〜50、既定 5）。公開中の記事を新しい順に並べる |
+| `form` | コンテナ | `name`（英数字、既定 contact）、`submit`（ボタンの文字）、`thanks`（送った後の文）、`redirect`（送った後に開くページ）。ラベルは題 |
+| `field` | リーフ | `type`、`required`、`options`（選択肢を `,` で区切る）、`placeholder`、`help`、`rows`、`name`。`:::form` の中に置く。ラベルは項目の名前 |
 | `span` | テキスト | `color`、`bg`、`underline`。ラベルの中では太字やリンクも使える |
+
+### フォーム
+
+```markdown
+:::form[お問い合わせ]{name="contact" thanks="受け付けました。"}
+::field[お名前]{type="text" required}
+
+::field[用件]{type="select" options="質問,不具合,その他"}
+
+::field[内容]{type="textarea" required}
+:::
+```
+
+`type` は `text` `textarea` `email` `tel` `url` `number` `date` `select` `radio` `checkbox` です。
+届いた内容は「届いた内容」の画面に入ります。Discord などへ知らせるには「通知」の画面で「フォームが届いた」を選びます。
+通知の文面では、`{field:お名前}` のように項目の名前（`name` を書いたときはその名前）で差し込めます。
 
 ## リンクとメディア
 

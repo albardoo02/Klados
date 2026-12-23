@@ -273,6 +273,9 @@ func (s *Syncer) with(ctx context.Context, fn func(wiki.GitHubConfig) error) {
 	if err := fn(cfg); err != nil {
 		s.hold = time.Now().Add(retryAfter)
 		s.opts.Logger.Warn("GitHub に送れません", "repo", cfg.Repo, "err", err)
+		if cfg.LastError == "" { // 直るまでの間、同じ失敗を何度も知らせない
+			s.svc.Emit(ctx, wiki.Event{Kind: "problem", Title: "GitHub に送れません", Summary: err.Error(), Link: "/special/github"})
+		}
 		if err := s.svc.GitHubFailed(ctx, err.Error()); err != nil {
 			s.opts.Logger.Error("GitHub の結果を記録できません", "err", err)
 		}

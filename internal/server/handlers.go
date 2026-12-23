@@ -251,7 +251,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		}
 		b.WriteString("</ul>")
 	}
-	b.WriteString(`<div class="content">` + string(html) + `</div>`)
+	b.WriteString(`<div class="content">` + inertForms(string(html)) + `</div>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(b.String()))
 }

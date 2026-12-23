@@ -112,7 +112,8 @@ type repoInfo struct {
 
 func (a *api) info(ctx context.Context) (repoInfo, error) {
 	var r repoInfo
-	return r, a.call(ctx, http.MethodGet, "", nil, &r)
+	err := a.call(ctx, http.MethodGet, "", nil, &r)
+	return r, err
 }
 
 type object struct {
@@ -210,7 +211,8 @@ func (a *api) tree(ctx context.Context, commit string) (string, map[string]strin
 
 func (a *api) blob(ctx context.Context, data []byte) (string, error) {
 	var o object
-	return o.SHA, a.callInto(ctx, "/git/blobs", map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(data)}, &o)
+	err := a.callInto(ctx, "/git/blobs", map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString(data)}, &o)
+	return o.SHA, err
 }
 
 func (a *api) callInto(ctx context.Context, path string, in any, o *object) error {

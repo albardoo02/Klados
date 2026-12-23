@@ -11,6 +11,17 @@
   <label class="check"><input type="checkbox" name="private" value="1"{{if or .ForcedPrivate (eq .Private "1")}} checked{{end}}{{if .ForcedPrivate}} disabled{{end}}> <span>ログインした人だけに見せる{{if .ForcedPrivate}}<br><small>起動するときの -private で決まっています</small>{{end}}</span></label>
   <label>サイトの名前 <input type="text" name="title" autocomplete="off" data-1p-ignore value="{{.Title}}" maxlength="60" placeholder="{{.DefaultTitle}}"></label>
   <label>説明 <input type="text" name="description" value="{{.Description}}" maxlength="200"></label>
+  <label data-pick>ロゴ <input type="text" name="logo" value="{{.Logo}}" autocomplete="off" data-1p-ignore placeholder="メディアにある画像の名前。省略時は標準のアイコン"></label>
+  <label data-pick>共有したときに出る画像（横 1200 × 縦 630 くらい） <input type="text" name="share_image" value="{{.ShareImage}}" autocomplete="off" data-1p-ignore placeholder="メディアにある画像の名前"></label>
+  <h2>デザイン</h2>
+  <div class="presets" role="group" aria-label="組み合わせの見本"><span>組み合わせから選ぶ:</span>
+    <button type="button" class="secondary" data-preset="{}">標準</button>
+    <button type="button" class="secondary" data-preset='{"accent":"#111827","radius":"0","headings":"plain","space":"roomy","width":"narrow"}'>すっきり</button>
+    <button type="button" class="secondary" data-preset='{"accent":"#c2571a","background":"#fbf7f0","text_color":"#3b2f25","radius":"16","headings":"plain","space":"roomy"}'>やわらか</button>
+    <button type="button" class="secondary" data-preset='{"accent":"#1d4ed8","radius":"4","headings":"bar","space":"compact","width":"wide"}'>しっかり</button>
+    <button type="button" class="secondary" data-preset='{"accent":"#7c3aed","radius":"20","headings":"fill","header":"accent"}'>にぎやか</button>
+    <button type="button" class="secondary" data-preset='{"accent":"#7a5c2e","background":"#fffdf7","text_color":"#2b2620","radius":"2","headings":"plain","font":"serif","header":"center","width":"narrow"}'>読み物</button>
+  </div>
   <label>書体
     <select name="font">
       <option value=""{{if eq .Font ""}} selected{{end}}>標準</option>
@@ -20,11 +31,25 @@
   </label>
   <fieldset>
     <legend>基調の色</legend>
-    <label class="check"><input type="checkbox" name="use_accent" value="1"{{if .Accent}} checked{{end}}> 色を指定する</label>
+    <label class="check"><input type="checkbox" name="use_accent" value="1"{{if .Accent}} checked{{end}}> 指定する</label>
     <input type="color" name="accent" value="{{or .Accent "#3b82f6"}}" aria-label="基調の色">
   </fieldset>
-  <label data-pick>ロゴ <input type="text" name="logo" value="{{.Logo}}" autocomplete="off" data-1p-ignore placeholder="メディアにある画像の名前。省略時は標準のアイコン"></label>
-  <label data-pick>共有したときに出る画像（横 1200 × 縦 630 くらい） <input type="text" name="share_image" value="{{.ShareImage}}" autocomplete="off" data-1p-ignore placeholder="メディアにある画像の名前"></label>
+  <fieldset>
+    <legend>背景と文字の色（明るい表示のとき）</legend>
+    <label class="check"><input type="checkbox" name="use_colors" value="1"{{if or .Background .TextColor}} checked{{end}}> 指定する</label>
+    <label class="check">背景 <input type="color" name="background" value="{{or .Background "#ffffff"}}"></label>
+    <label class="check">文字 <input type="color" name="text_color" value="{{or .TextColor "#1f2328"}}"></label>
+  </fieldset>
+  <label>角の丸み（0〜32。空なら標準） <input type="number" name="radius" value="{{.Radius}}" min="0" max="32" placeholder="6"></label>
+  <label>本文の幅 <select name="width"><option value="">標準</option><option value="narrow"{{if eq .Width "narrow"}} selected{{end}}>狭い（文章が中心）</option><option value="wide"{{if eq .Width "wide"}} selected{{end}}>広い（表や画像が多い）</option></select></label>
+  <label>余白 <select name="space"><option value="">標準</option><option value="compact"{{if eq .Space "compact"}} selected{{end}}>詰める</option><option value="roomy"{{if eq .Space "roomy"}} selected{{end}}>ゆったり</option></select></label>
+  <label>見出しの飾り <select name="headings"><option value="">下線</option><option value="plain"{{if eq .Headings "plain"}} selected{{end}}>なし</option><option value="bar"{{if eq .Headings "bar"}} selected{{end}}>左に線</option><option value="fill"{{if eq .Headings "fill"}} selected{{end}}>背景に色</option></select></label>
+  <label>ヘッダー <select name="header"><option value="">標準</option><option value="center"{{if eq .Header "center"}} selected{{end}}>名前を中央に（普通のサイト）</option><option value="accent"{{if eq .Header "accent"}} selected{{end}}>基調の色で塗る</option></select></label>
+  <label class="check"><input type="checkbox" name="dark" value="off"{{if eq .Dark "off"}} checked{{end}}> 暗い表示を使わない（見る人が切り替えられなくなります）</label>
+  <details class="help"{{if .CSS}} open{{end}}><summary>CSS を書く（ここまでで足りないとき）</summary>
+    <label>CSS <textarea name="css" rows="10" spellcheck="false" placeholder=".content h2 { letter-spacing: .05em; }">{{.CSS}}</textarea></label>
+    <p class="meta">色などは <code>--accent</code> <code>--bg</code> <code>--text</code> <code>--line</code> <code>--radius</code> の変数で変えられます。書き間違いで画面が使えなくなったら、<code>klados settings -data ./data css=</code> で消せます。</p>
+  </details>
   <button type="submit">保存</button>
 </form>
 <p class="meta"><a href="/special/menu">メニューを編集する</a>{{if .IsSite}} ・ <a href="{{actionURL "edit" "Klados:Footer"}}">フッターを編集する</a>{{end}}</p>

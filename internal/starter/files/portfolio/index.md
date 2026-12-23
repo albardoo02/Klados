@@ -37,5 +37,5 @@ description: ここに自己紹介を一文で書きます。
 
 お仕事の相談や感想は、こちらまで。
 
-::button[メールを送る]{href="/about#連絡先"}
+::button[メッセージを送る]{href="/contact"}
 :::

@@ -1,19 +1,32 @@
-{{define "hook-fields"}}
-  <label>名前 <input type="text" name="name" value="{{.Name}}" required maxlength="50" autocomplete="off" data-1p-ignore placeholder="Discord の更新通知"></label>
-  <label>形式 <select name="format"><option value="discord"{{if eq .Format "discord"}} selected{{end}}>Discord</option><option value="slack"{{if eq .Format "slack"}} selected{{end}}>Slack（互換）</option><option value="json"{{if eq .Format "json"}} selected{{end}}>JSON</option></select></label>
+{{define "hook-fields"}}{{$h := .}}
+  <label>名前 <input type="text" name="name" value="{{.Name}}" required maxlength="50" autocomplete="off" data-1p-ignore placeholder="運営チャンネル など"></label>
+  <label>形式 <select name="format"><option value="discord"{{if eq .Format "discord"}} selected{{end}}>Discord</option><option value="slack"{{if eq .Format "slack"}} selected{{end}}>Slack（互換）</option><option value="json"{{if eq .Format "json"}} selected{{end}}>JSON（自分のプログラムやほかのサービス）</option></select></label>
   <label>Webhook の URL <input type="password" name="url" autocomplete="new-password" data-1p-ignore{{if .ID}} placeholder="{{.Masked}}（変えるときだけ入力）"{{else}} required placeholder="https://discord.com/api/webhooks/…"{{end}}></label>
-  <fieldset><legend>知らせること</legend>
-    <label class="check"><input type="checkbox" name="on_publish" value="1"{{if .OnPublish}} checked{{end}}> 公開</label>
-    <label class="check"><input type="checkbox" name="on_update" value="1"{{if .OnUpdate}} checked{{end}}> 更新</label>
-    <label class="check"><input type="checkbox" name="on_delete" value="1"{{if .OnDelete}} checked{{end}}> 削除</label>
+  <fieldset class="events"><legend>知らせること</legend>
+    {{- range .Page.Events}}<label class="check"><input type="checkbox" name="events" value="{{.Kind}}"{{if has $h.Filter.Events .Kind}} checked{{end}}> {{.Label}}</label>{{end}}
   </fieldset>
+  <details class="help"{{if or .Filter.Pages .Filter.Categories .Filter.Forms}} open{{end}}><summary>条件を付ける（空なら、すべて知らせます）</summary>
+    <div class="form">
+      <label><span>ページ <small>1 行に 1 つ。<code>news/*</code> のように書くと、その下すべて</small></span> <textarea name="pages" rows="2">{{lines .Filter.Pages}}</textarea></label>
+      <label><span>カテゴリ <small>どれかに入っているページだけ</small></span> <textarea name="categories" rows="2">{{lines .Filter.Categories}}</textarea></label>
+      <label><span>フォーム <small>名前で指定{{with .Page.Forms}}（今あるもの: {{range $i, $f := .}}{{if $i}}、{{end}}{{$f}}{{end}}）{{end}}</small></span> <textarea name="forms" rows="2">{{lines .Filter.Forms}}</textarea></label>
+    </div>
+  </details>
+  <details class="help"{{if or .Message .Sender}} open{{end}}><summary>文面を変える（空なら、標準の形で送ります）</summary>
+    <div class="form">
+      <label>表示名（Discord と Slack） <input type="text" name="sender" value="{{.Sender}}" maxlength="80" autocomplete="off" data-1p-ignore></label>
+      <label>文面 <textarea name="message" rows="5" maxlength="4000" spellcheck="false" placeholder="&lt;@&amp;ロールの ID&gt; {title} が届きました&#10;{fields}&#10;{url}">{{.Message}}</textarea></label>
+      <p class="meta">使える差し込み: {{range .Page.Holders}}<code>{{index . 0}}</code> {{index . 1}}　{{end}}</p>
+      <p class="meta">Discord では、文面に <code>&lt;@&amp;ロールの ID&gt;</code> と書くと呼び出せます。差し込んだ内容の中の @ は、呼び出しになりません。JSON では、文面がそのまま送る本文になります（例: <code>{"text": "{title}"}</code>）。</p>
+    </div>
+  </details>
 {{end}}
 {{define "main"}}{{with .Data}}
 {{template "admin-tabs" "webhooks"}}
 <h1>通知</h1>
 {{- if .Done}}<p class="notice">{{.Done}}</p>{{end}}
 {{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
-<p class="meta">ページが変わったときに、Discord などへ知らせます。下書きと、公開予約の時刻の前のページは知らせません。</p>
+<p class="meta">起きたことを、Discord などへ知らせます。送り先ごとに、何を・どの条件で・どんな文で送るかを決められます。下書きと、公開予約の時刻の前のページは知らせません。</p>
 {{- if not .BaseURL}}<p class="notice">起動するときに <code>-base-url https://…</code> を付けると、通知にページへのリンクが入ります。</p>{{end}}
 {{- range .Hooks}}
 <section class="card">
@@ -21,7 +34,7 @@
   {{- if not .LastAt.IsZero}}<p class="{{if .LastError}}error{{else}}meta{{end}}">最後の送信: {{date .LastAt}}{{if .LastError}} — {{.LastError}}{{else}} — 成功{{end}}</p>{{end}}
   <form class="form" method="post" action="/special/webhooks">
     <input type="hidden" name="action" value="save"><input type="hidden" name="id" value="{{.ID}}">
-    {{template "hook-fields" .}}
+    {{template "hook-fields" (hookForm . $.Data)}}
     <label class="check"><input type="checkbox" name="enabled" value="1"{{if .Enabled}} checked{{end}}> 通知を送る</label>
     <button type="submit">保存</button>
   </form>
@@ -35,7 +48,7 @@
   <h2>送り先を加える</h2>
   <form class="form" method="post" action="/special/webhooks">
     <input type="hidden" name="action" value="save">
-    {{template "hook-fields" newHook}}
+    {{template "hook-fields" (hookForm newHook $.Data)}}
     <button type="submit">加える</button>
   </form>
   <p class="meta">Discord では、チャンネルの編集 → 連携サービス → ウェブフック → 新しいウェブフック → 「ウェブフック URL をコピー」。URL を知っている人は誰でも投稿できるので、ほかの人に見せないでください。</p>

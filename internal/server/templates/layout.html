@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja"{{if .IsSite}} class="is-site"{{end}}{{with .Site.Font}} data-font="{{.}}"{{end}}>
+<html lang="ja"{{if .IsSite}} class="is-site"{{end}}{{with .Site.Font}} data-font="{{.}}"{{end}}{{with .Site.Width}} data-width="{{.}}"{{end}}{{with .Site.Space}} data-space="{{.}}"{{end}}{{with .Site.Headings}} data-headings="{{.}}"{{end}}{{with .Site.Header}} data-header="{{.}}"{{end}}{{if eq .Site.Dark "off"}} data-theme="light" data-dark="off"{{end}}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -22,6 +22,7 @@
 <link rel="icon" href="{{if and .Site.Logo (not .Locked)}}/media/{{esc .Site.Logo}}{{else}}{{asset "icon.svg"}}{{end}}">
 <link rel="stylesheet" href="{{asset "klados.css"}}">
 {{- with .Style}}<style>{{.}}</style>{{end}}
+{{- if and .Site.CSS (not .Locked)}}<link rel="stylesheet" href="/custom.css?v={{cssVersion .Site}}">{{end}}
 {{- if .HasPosts}}
 <link rel="alternate" type="application/rss+xml" title="{{.SiteTitle}}" href="/feed.xml">
 {{- end}}
@@ -47,15 +48,18 @@
       <input type="hidden" name="go" value="1">
     </form>
     {{- end}}
+    {{- if ne .Site.Dark "off"}}
     <button type="button" class="icon-button theme-toggle" data-action="theme" aria-label="明るさを切り替える" title="明るさを切り替える">◐</button>
+    {{- end}}
     <nav class="site-user">
       {{- if .User}}
       <details class="menu">
-        <summary>{{.User.Name}}</summary>
+        <summary>{{.User.Name}}{{if .Pending}} <span class="count" title="届いた内容">{{.Pending}}</span>{{end}}</summary>
         <div class="menu-items">
           <a href="/account">アカウント</a>
           <a href="/special/media">メディア</a>
           {{- if .User.IsAdmin}}
+          <a href="/special/inbox">届いた内容{{if .Pending}} <span class="count">{{.Pending}}</span>{{end}}</a>
           <a href="/special/settings">サイトの設定</a>
           <a href="/special/menu">メニューを編集</a>
           {{- if .IsSite}}

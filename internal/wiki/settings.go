@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -18,6 +19,15 @@ type Settings struct {
 	Description string // ヘッダーと、共有したときに出る説明
 	Accent      string // 基調の色（#rrggbb）
 	Font        string // Fonts のどれか
+	Background  string // 背景の色（#rrggbb）。明るい表示だけに使う
+	TextColor   string // 文字の色（#rrggbb）。同じ
+	Radius      string // 角の丸み（px）。0〜32
+	Width       string // 本文の幅。narrow / wide
+	Space       string // 余白。compact / roomy
+	Headings    string // 見出しの飾り。plain / bar / fill
+	Header      string // サイトのヘッダー。center / accent
+	Dark        string // "off" なら暗い表示を使わない
+	CSS         string // 自由に書く CSS
 	Logo        string // メディアの名前。ヘッダーとタブのアイコンに使う
 	ShareImage  string // メディアの名前。共有したときに出る画像
 }
@@ -28,6 +38,14 @@ func (st Settings) IsSite() bool { return st.Kind == "site" }
 // Fonts は選べる書体
 var Fonts = []string{"", "mono", "serif"}
 
+// デザインの選択肢。空は標準
+var (
+	Widths        = []string{"", "narrow", "wide"}
+	Spaces        = []string{"", "compact", "roomy"}
+	HeadingStyles = []string{"", "plain", "bar", "fill"}
+	HeaderStyles  = []string{"", "center", "accent"}
+)
+
 var accentRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func (st *Settings) fields() map[string]*string {
@@ -35,12 +53,13 @@ func (st *Settings) fields() map[string]*string {
 		"kind":    &st.Kind,
 		"private": &st.Private,
 		"title":   &st.Title, "description": &st.Description, "accent": &st.Accent,
-		"font": &st.Font, "logo": &st.Logo, "share_image": &st.ShareImage,
+		"font": &st.Font, "background": &st.Background, "text_color": &st.TextColor, "radius": &st.Radius, "width": &st.Width,
+		"space": &st.Space, "headings": &st.Headings, "header": &st.Header, "dark": &st.Dark, "css": &st.CSS, "logo": &st.Logo, "share_image": &st.ShareImage,
 	}
 }
 
 // SettingKeys は設定の項目名
-var SettingKeys = []string{"kind", "private", "title", "description", "accent", "font", "logo", "share_image"}
+var SettingKeys = []string{"kind", "private", "title", "description", "accent", "font", "background", "text_color", "radius", "width", "space", "headings", "header", "dark", "css", "logo", "share_image"}
 
 // Get は項目の値を返す
 func (st Settings) Get(key string) string {
@@ -102,6 +121,22 @@ func (s *Service) SaveSettings(ctx context.Context, st Settings) error {
 		return SettingsError("説明は 200 文字までです")
 	case st.Accent != "" && !accentRe.MatchString(st.Accent):
 		return SettingsError("色は #3b82f6 のように指定してください")
+	}
+	for _, c := range []string{st.Background, st.TextColor} {
+		if c != "" && !accentRe.MatchString(c) {
+			return SettingsError("色は #ffffff のように指定してください")
+		}
+	}
+	if n, err := strconv.Atoi(st.Radius); st.Radius != "" && (err != nil || n < 0 || n > 32) {
+		return SettingsError("角の丸みは 0〜32 の数字にしてください")
+	}
+	for _, c := range [][]string{append([]string{st.Width}, Widths...), append([]string{st.Space}, Spaces...), append([]string{st.Headings}, HeadingStyles...), append([]string{st.Header}, HeaderStyles...), {st.Dark, "", "off"}} {
+		if !contains(c[1:], c[0]) {
+			return SettingsError("知らないデザインの指定です: " + c[0])
+		}
+	}
+	if len(st.CSS) > 100<<10 {
+		return SettingsError("CSS は 100 KB までです")
 	}
 	known := false
 	for _, n := range Fonts {

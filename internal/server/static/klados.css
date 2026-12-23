@@ -120,7 +120,7 @@ html:not(.js) :is(.nav-toggle, .theme-toggle, .toolbar) { display: none; }
   .js.nav-open .site-search { display: none; }
 }
 
-input[type=text], input[type=search], input[type=password], textarea, select {
+input[type=text], input[type=number], input[type=search], input[type=password], textarea, select {
   font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .35rem .6rem;
 }
 button, .button {
@@ -440,3 +440,32 @@ dialog.lightbox img { display: block; max-width: 96vw; max-height: 94vh; cursor:
 .content .k-section > :first-child, .content .k-section > .be-text:first-child > :first-child { margin-top: 0; }
 .content .k-section > :last-child { margin-bottom: 0; }
 .is-site .landing .content > .k-section > h2, .be-canvas.is-landing > .k-section h2 { border: 0; font-size: 1.75rem; }
+
+/* フォーム */
+.k-form { display: grid; gap: 1.1rem; max-width: 40rem; margin: var(--space-md) 0; text-align: left; }
+.k-text-center .k-form { margin-inline: auto; }
+.k-form > * { margin: 0; } .k-form-trap { position: absolute; left: -100vw; width: 1px; height: 1px; overflow: hidden; }
+.k-field label, .k-field fieldset { display: grid; gap: .35rem; } .k-field fieldset { border: 0; padding: 0; margin: 0; } .k-field legend { padding: 0; margin-bottom: .35rem; }
+.k-field :is(label > span, legend) { font-weight: 700; } .k-field :is(input:not([type=checkbox], [type=radio]), textarea, select) { width: 100%; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .55rem .75rem; }
+.k-field label.k-choice { display: flex; gap: .5rem; align-items: baseline; font-weight: 400; } .k-field small { color: var(--text-sub); }
+.k-required { font-size: .72rem; font-weight: 400; color: #fff; background: var(--danger); border-radius: 3px; padding: .05rem .4rem; vertical-align: middle; }
+.k-form-send button { padding: .6rem 2rem; }
+.count { display: inline-block; min-width: 1.35rem; padding: 0 .35rem; border-radius: 999px; background: var(--danger); color: #fff; font-size: .75rem; text-align: center; line-height: 1.35rem; }
+.inbox dl { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: .4rem 1rem; margin: 0; } .inbox dt { color: var(--text-sub); } .inbox dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .inbox h2 small { font-weight: 400; } .inbox.is-done { opacity: .7; }
+.events { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); } .form textarea { width: 100%; }
+.presets { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; } .presets span { width: 100%; font-size: .88rem; color: var(--text-sub); }
+
+/* デザインの設定 */
+[data-width=narrow] .content { max-width: 44rem; } .is-site[data-width=narrow] .site-body { max-width: 44rem; } .is-site[data-width=wide] .site-body { max-width: 74rem; }
+[data-width=narrow] .landing .content, [data-width=narrow] .be-canvas.is-landing { max-width: none; }
+[data-space=compact] { --space-md: .7rem; --space-lg: 1.4rem; } [data-space=compact] body { line-height: 1.6; } [data-space=compact] .content :is(h1, h2, h3) { margin-top: 1.4em; }
+[data-space=roomy] { --space-md: 1.3rem; --space-lg: 2.75rem; } [data-space=roomy] body { line-height: 1.95; } [data-space=roomy] .content :is(h1, h2, h3) { margin-top: 2.5em; }
+[data-headings=plain] .content h2 { border: 0; }
+[data-headings=bar] .content h2 { border: 0; border-left: .3em solid var(--accent); padding: .05em 0 .05em .6em; }
+[data-headings=fill] .content h2 { border: 0; background: var(--accent-bg); border-radius: var(--radius); padding: .35em .7em; }
+.content .k-hero h2, [data-headings] .landing .k-text-center > h2 { background: none; border: 0; padding: 0; }
+[data-header=accent] .site-header { background: var(--accent); border-color: transparent; color: #fff; } [data-header=accent] .site-header :is(.site-brand, .site-desc, .site-nav > ul > li > a, .site-nav > ul > li > details > summary, .icon-button, .site-user > .pill, .site-user .menu > summary, .site-nav > ul > li > [aria-current]) { color: #fff; }
+[data-header=accent] .site-header :is(.icon-button, .site-user > .pill, .menu > summary) { border-color: rgb(255 255 255 / .5); } [data-header=accent] .site-nav > ul > li > :is(a, details > summary):hover, [data-header=accent] .site-header .icon-button:hover { background: rgb(255 255 255 / .18); }
+@media (min-width: 60.01rem) { .is-site[data-header=center] .site-header-in { flex-wrap: wrap; justify-content: center; padding-block: 1rem .4rem; } .is-site[data-header=center] .site-brand { width: 100%; justify-content: center; margin: 0; font-size: 1.25rem; } }
+.k-card, .card, .starter { border-radius: calc(var(--radius) * 1.6); }
+@media (max-width: 60rem) { [data-header=accent].is-site.nav-open .site-nav :is(a, summary) { color: var(--text) !important; } }

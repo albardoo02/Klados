@@ -194,6 +194,36 @@ CREATE TABLE sites (
 	created_at TEXT NOT NULL
 );
 `,
+	// 通知の条件と文面、フォームと届いた内容
+	`
+ALTER TABLE webhooks ADD COLUMN events TEXT NOT NULL DEFAULT '';
+ALTER TABLE webhooks ADD COLUMN pages TEXT NOT NULL DEFAULT '';
+ALTER TABLE webhooks ADD COLUMN categories TEXT NOT NULL DEFAULT '';
+ALTER TABLE webhooks ADD COLUMN forms TEXT NOT NULL DEFAULT '';
+ALTER TABLE webhooks ADD COLUMN message TEXT NOT NULL DEFAULT '';
+ALTER TABLE webhooks ADD COLUMN sender TEXT NOT NULL DEFAULT '';
+UPDATE webhooks SET events = CASE WHEN on_publish THEN 'publish,' ELSE '' END || CASE WHEN on_update THEN 'update,' ELSE '' END || CASE WHEN on_delete THEN 'delete' ELSE '' END;
+
+CREATE TABLE forms (
+	page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+	name    TEXT NOT NULL,
+	hash    TEXT NOT NULL,
+	def     TEXT NOT NULL,
+	PRIMARY KEY (page_id, name)
+);
+CREATE INDEX forms_name ON forms(name);
+
+CREATE TABLE submissions (
+	id         INTEGER PRIMARY KEY,
+	form       TEXT NOT NULL,
+	title      TEXT NOT NULL,
+	page       TEXT NOT NULL,
+	data       TEXT NOT NULL,
+	done       INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX submissions_form ON submissions(form, id);
+`,
 }
 
 // Open はデータベースを開き、未適用のスキーマ変更を適用する

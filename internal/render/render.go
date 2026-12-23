@@ -75,6 +75,7 @@ func New(opts Options) *Renderer {
 	)
 	registerBuiltins(r)
 	describeBuiltins(r)
+	registerForms(r)
 	return r
 }
 

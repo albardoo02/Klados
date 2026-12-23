@@ -56,6 +56,8 @@ type Service struct {
 	policies  []EditPolicy
 	onSaved   []func(context.Context, SavedEvent)
 	onDeleted []func(context.Context, DeletedEvent)
+	onEvent   []func(context.Context, Event)
+	events    []EventKind // 拡張が加えた出来事の種類
 	hooks     sync.WaitGroup
 	fetch     *http.Client // 外部の画像の取り込みに使う
 }
@@ -348,6 +350,9 @@ func (s *Service) Save(ctx context.Context, in SaveInput) (*SaveResult, error) {
 		return nil, err
 	}
 	if err := s.index(ctx, tx, pageID, title, res.HTML, res.Links, m.Categories); err != nil {
+		return nil, err
+	}
+	if err := saveForms(ctx, tx, pageID, doc); err != nil {
 		return nil, err
 	}
 	if created {

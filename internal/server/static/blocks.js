@@ -70,6 +70,7 @@
     // 編集中に押しても移動しないようにし、埋め込みは押すと選べるように覆いをかける
     for (const f of canvas.querySelectorAll("iframe")) f.style.pointerEvents = "none";
     for (const d of canvas.querySelectorAll("details")) d.open = true;
+    for (const x of canvas.querySelectorAll(".k-form :is(input, textarea, select, button)")) { x.tabIndex = -1; x.style.pointerEvents = "none"; }
     for (const e of canvas.querySelectorAll(".be-empty")) e.textContent = "ここに追加";
     const n = doc.issues?.length || 0;
     status.textContent = n ? `確認が必要: ${doc.issues[0].message}${n > 1 ? `（ほか ${n - 1} 件）` : ""}` : "";
@@ -269,6 +270,8 @@
   const block = (name, extra = {}) => ({ name, container: !!kinds.get(name)?.container, ...extra });
   const col = (t) => block("column", { children: [text(t)] });
   const card = (label) => block("card", { label, children: [text("説明を書きます。")] });
+  const entry = (label, type, required = false, options = "") => block("field", { label, attrs: [{ key: "type", value: type }, ...(options ? [{ key: "options", value: options }] : []), ...(required ? [{ key: "required", value: "", flag: true }] : [])] });
+  const form1 = (label, name, fields) => block("form", { label, attrs: [{ key: "name", value: name }], children: fields.map((f) => entry(...f)) });
   const palette = [
     ["文章", [["見出し", () => text("## 見出し")], ["文章", () => text("ここに文章を書きます。")], ["箇条書き", () => text("- 項目\n- 項目")], ["表", () => text("| 見出し | 見出し |\n|---|---|\n| 内容 | 内容 |")], ["区切り線", () => text("---")]]],
     ["画像と動画", [["画像", "image"], ["ギャラリー", () => block("gallery", { children: [] })], ["動画", () => block("embed", { attrs: [{ key: "src", value: "" }] })]]],
@@ -278,6 +281,9 @@
       ["カード一覧", () => block("cards", { children: [card("カード 1"), card("カード 2"), card("カード 3")] })], ["余白", () => block("spacer")]]],
     ["部品", [["ボタン", () => block("button", { label: "ボタン", attrs: [{ key: "href", value: "/" }] })], ["注意書き", () => block("note", { attrs: [{ key: "type", value: "note" }], children: [text("内容を書きます。")] })],
       ["折りたたみ", () => block("details", { label: "見出し", children: [text("中身を書きます。")] })], ["目次", () => block("toc")], ["記事の一覧", () => block("posts")]]],
+    ["フォーム", [["お問い合わせ", () => form1("お問い合わせ", "contact", [["お名前", "text"], ["メールアドレス", "email", true], ["内容", "textarea", true]])],
+      ["申し込み", () => form1("申し込み", "apply", [["お名前", "text", true], ["メールアドレス", "email", true], ["希望日", "date"], ["人数", "number"], ["連絡事項", "textarea"]])],
+      ["アンケート", () => form1("アンケート", "survey", [["満足度", "radio", true, "とても良い,良い,ふつう,良くない"], ["気に入ったところ", "checkbox", false, "内容,見た目,速さ"], ["ご意見", "textarea"]])], ["項目を 1 つ", () => entry("項目", "text")]]],
   ];
   const many = (attrs, ...children) => block("section", { attrs: Object.entries(attrs).map(([key, value]) => ({ key, value })), children });
   palette.push(["ひとまとまり", [
@@ -287,7 +293,7 @@
     ["料金表", () => many({ pad: "md" }, text("## 料金"), text("| 内容 | 料金 |\n|---|---:|\n| 項目 A | 1,000 円 |\n| 項目 B | 2,000 円 |"))],
     ["よくある質問", () => many({ pad: "md" }, text("## よくある質問"), block("details", { label: "質問 1", children: [text("答えを書きます。")] }), block("details", { label: "質問 2", children: [text("答えを書きます。")] }))],
     ["新しい記事", () => many({ pad: "md" }, text("## お知らせ"), block("posts", { attrs: [{ key: "limit", value: "3" }] }))]]]);
-  const known = new Set(["image", "gallery", "embed", "hero", "section", "columns", "column", "cards", "card", "spacer", "button", "note", "details", "toc", "posts"]);
+  const known = new Set(["image", "gallery", "embed", "hero", "section", "columns", "column", "cards", "card", "spacer", "button", "note", "details", "toc", "posts", "form", "field"]);
   const extra = [...kinds.values()].filter((k) => !known.has(k.name)); // 拡張が加えたブロック
   if (extra.length) palette.push(["拡張", extra.map((k) => [k.title, () => block(k.name)])]);
 
@@ -306,7 +312,8 @@
   }
 
   const labels = { left: "左", center: "中央", right: "右", none: "なし", sm: "小", md: "中", lg: "大", surface: "白", muted: "淡い灰色", accent: "基調の色", thumb: "枠つき（小）", frame: "枠つき", frameless: "枠なし", border: "細い線",
-    note: "メモ", tip: "ヒント", important: "重要", warning: "警告", caution: "注意", primary: "塗り", secondary: "線だけ" };
+    note: "メモ", tip: "ヒント", important: "重要", warning: "警告", caution: "注意", primary: "塗り", secondary: "線だけ",
+    text: "1 行の文", textarea: "長い文", email: "メールアドレス", tel: "電話番号", url: "URL", number: "数字", date: "日付", select: "一覧から選ぶ", radio: "1 つ選ぶ", checkbox: "チェック（いくつでも）" };
   let wait;
   const later = (fn) => { clearTimeout(wait); wait = setTimeout(fn, 350); };
 
@@ -332,6 +339,7 @@
       out.push(field(k.label, x));
     }
     for (const a of k.attrs) {
+      if (n.name === "field" && a.name === "options" && !/^(select|radio|checkbox)$/.test(now("type")) || n.name === "field" && a.name === "rows" && now("type") !== "textarea") continue; // 種類に合わない設定は出さない
       if (n.name === "note" && a.name === "title" && !now("title")) continue; // ラベルと同じ役目なので出さない
       if (a.kind === "enum") {
         const x = el("select", {}, ...(a.default ? [] : [el("option", { value: "", textContent: "指定しない" })]), ...a.values.map((v) => el("option", { value: v, textContent: labels[v] || v })));

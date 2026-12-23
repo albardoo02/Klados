@@ -17,20 +17,6 @@ import (
 	"github.com/albardoo02/klados/internal/wiki"
 )
 
-// notice は通知 1 件の中身
-type notice struct {
-	Event   string `json:"event"` // publish / update / delete / test
-	Title   string `json:"title"`
-	Page    string `json:"page"`
-	URL     string `json:"url,omitempty"`
-	User    string `json:"user,omitempty"`
-	Summary string `json:"summary,omitempty"`
-	Site    string `json:"site"`
-}
-
-var noticeVerbs = map[string]string{"publish": "公開", "update": "更新", "delete": "削除", "test": "テスト"}
-var noticeColors = map[string]int{"publish": 0x2C7A3F, "update": 0x3B82F6, "delete": 0xC0362C, "test": 0x6B7280}
-
 // Notifier は設定画面で決めた送り先に、順番に通知を送る
 type Notifier struct {
 	svc   *wiki.Service
@@ -38,7 +24,7 @@ type Notifier struct {
 	base  string
 	title string
 	http  *http.Client
-	queue chan notice
+	queue chan wiki.Event
 	done  chan struct{}
 	wait  func(context.Context, time.Duration) // 送り直すまで待つ（試験で差し替える）
 }
@@ -47,7 +33,7 @@ type Notifier struct {
 func StartNotifier(svc *wiki.Service, opts Options) *Notifier {
 	n := &Notifier{
 		svc: svc, log: opts.Logger, base: strings.TrimSuffix(opts.BaseURL, "/"), title: opts.SiteTitle, http: svc.HTTPClient(),
-		queue: make(chan notice, 200), done: make(chan struct{}),
+		queue: make(chan wiki.Event, 200), done: make(chan struct{}),
 		wait: func(ctx context.Context, d time.Duration) {
 			select {
 			case <-ctx.Done():
@@ -56,42 +42,41 @@ func StartNotifier(svc *wiki.Service, opts Options) *Notifier {
 		},
 	}
 	svc.OnSaved(func(_ context.Context, ev wiki.SavedEvent) {
-		if !ev.Page.Public() || ev.Page.RedirectTo != "" {
+		if !ev.Page.Public() {
 			return // 下書きと予約の内容は外に出さない
 		}
-		event := "update"
+		kind := "update"
 		if ev.Published {
-			event = "publish"
+			kind = "publish"
 		}
-		n.add(event, ev.Page, ev.User, ev.Summary)
+		n.page(kind, ev.Page, ev.User, ev.Summary)
 	})
 	svc.OnDeleted(func(_ context.Context, ev wiki.DeletedEvent) {
-		if ev.Page.Public() && ev.Page.RedirectTo == "" {
-			n.add("delete", ev.Page, ev.User, "")
+		if ev.Page.Public() {
+			n.page("delete", ev.Page, ev.User, "")
 		}
 	})
+	svc.OnEvent(func(_ context.Context, ev wiki.Event) { n.add(ev) })
 	go n.run()
 	return n
 }
 
-func (n *Notifier) add(event string, p *wiki.Page, u *wiki.User, summary string) {
-	if strings.HasPrefix(p.Slug, "Klados:") {
-		return // 左メニューなど、画面の部品のページ
+func (n *Notifier) page(kind string, p *wiki.Page, u *wiki.User, summary string) {
+	if strings.HasPrefix(p.Slug, "Klados:") || p.RedirectTo != "" {
+		return // メニューなど、画面の部品のページと、転送のページ
 	}
-	v := notice{Event: event, Title: p.Title, Page: p.Slug, Summary: summary}
-	if n.base != "" && event != "delete" {
-		v.URL = n.base + wiki.URL(p.Slug)
-		if st, err := n.svc.Settings(context.Background()); err == nil && st.IsSite() {
-			v.URL = n.base + shortPath(wiki.URL(p.Slug))
-		}
-	}
+	ev := wiki.Event{Kind: kind, Title: p.Title, Page: p.Slug, Summary: summary, Categories: p.Categories, At: time.Now()}
 	if u != nil {
-		v.User = u.Name
+		ev.User = u.Name
 	}
+	n.add(ev)
+}
+
+func (n *Notifier) add(ev wiki.Event) {
 	select {
-	case n.queue <- v:
+	case n.queue <- ev:
 	default:
-		n.log.Warn("通知がたまりすぎたので送りません", "page", p.Slug)
+		n.log.Warn("通知がたまりすぎたので送りません", "kind", ev.Kind, "page", ev.Page)
 	}
 }
 
@@ -113,27 +98,48 @@ func (n *Notifier) Close(ctx context.Context) {
 	}
 }
 
-func (n *Notifier) deliver(ctx context.Context, v notice) {
-	hooks, err := n.svc.Webhooks(ctx)
+func (n *Notifier) deliver(ctx context.Context, ev wiki.Event) {
+	hooks, err := n.svc.WebhooksFor(ctx, ev)
 	if err != nil {
 		n.log.Error("通知の送り先を読めません", "err", err)
 		return
 	}
 	for _, h := range hooks {
-		if h.Enabled && (v.Event == "publish" && h.OnPublish || v.Event == "update" && h.OnUpdate || v.Event == "delete" && h.OnDelete) {
-			_ = n.send(ctx, h, v)
-		}
+		_ = n.send(ctx, h, ev)
 	}
 }
 
-// send は 1 か所に送り、結果を記録する。混み合っているときと相手の障害のときは送り直す
-func (n *Notifier) send(ctx context.Context, h wiki.Webhook, v notice) error {
-	if st, err := n.svc.Settings(ctx); err == nil && st.Title != "" {
-		v.Site = st.Title
-	} else {
-		v.Site = n.title
+// link は出来事に関係する場所の URL を返す
+func (n *Notifier) link(ev wiki.Event, st wiki.Settings) string {
+	switch {
+	case n.base == "" || ev.Kind == "delete":
+		return ""
+	case ev.Link != "":
+		return n.base + ev.Link
+	case ev.Page == "":
+		return ""
+	case st.IsSite():
+		return n.base + shortPath(wiki.URL(ev.Page))
 	}
-	body, err := payload(h.Format, v)
+	return n.base + wiki.URL(ev.Page)
+}
+
+// send は 1 か所に送り、結果を記録する。混み合っているときと相手の障害のときは送り直す
+func (n *Notifier) send(ctx context.Context, h wiki.Webhook, ev wiki.Event) error {
+	st, err := n.svc.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	v := notice{Event: ev, Site: n.title, URL: n.link(ev, st), Label: ev.Kind}
+	if st.Title != "" {
+		v.Site = st.Title
+	}
+	for _, k := range n.svc.EventKinds() {
+		if k.Kind == ev.Kind {
+			v.Label, v.Color = k.Label, k.Color
+		}
+	}
+	body, err := payload(h, v)
 	if err != nil {
 		return err
 	}
@@ -189,39 +195,126 @@ func (n *Notifier) post(ctx context.Context, target string, body []byte) (time.D
 	return 0, fmt.Errorf("相手に断られました（%d）。URL が今も有効か確かめてください", res.StatusCode)
 }
 
-// payload は形式に合わせた本文を作る
-func payload(format string, v notice) ([]byte, error) {
-	verb := noticeVerbs[v.Event]
-	switch format {
+// notice は送る内容
+type notice struct {
+	Event wiki.Event
+	Label string // 出来事の名前
+	Color int
+	Site  string
+	URL   string
+}
+
+func (v notice) values() map[string]string {
+	var fields []string
+	for _, f := range v.Event.Fields {
+		if f.Value != "" {
+			fields = append(fields, f.Label+": "+f.Value)
+		}
+	}
+	at := v.Event.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	return map[string]string{
+		"event": v.Label, "title": v.Event.Title, "page": v.Event.Page, "url": v.URL, "user": v.Event.User, "summary": v.Event.Summary, "categories": strings.Join(v.Event.Categories, "、"),
+		"form": v.Event.Form, "fields": strings.Join(fields, "\n"), "site": v.Site, "time": at.Local().Format("2006-01-02 15:04"),
+	}
+}
+
+// 差し込む値の中の @everyone や <@ID> は、呼び出しにならないようにする。文面に管理者が書いたものは、そのまま効く
+var (
+	discordSafe = strings.NewReplacer("@", "@\u200b", "<#", "<\u200b#")
+	slackSafe   = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+)
+
+// payload は形式に合わせた本文を作る。文面が決めてあれば、それを使う
+func payload(h wiki.Webhook, v notice) ([]byte, error) {
+	ev := v.Event
+	fill := func(escape func(string) string) string { return wiki.FillTemplate(h.Message, ev, v.values(), escape) }
+	switch h.Format {
 	case "discord":
-		embed := map[string]any{"title": cut(verb+": "+v.Title, 250), "color": noticeColors[v.Event], "footer": map[string]any{"text": cut(v.Site, 200)}}
+		out := map[string]any{"allowed_mentions": map[string]any{"parse": []string{}}}
+		if h.Sender != "" {
+			out["username"] = h.Sender
+		}
+		if h.Message != "" {
+			out["content"] = cut(fill(discordSafe.Replace), 2000)
+			out["allowed_mentions"] = map[string]any{"parse": []string{"users", "roles", "everyone"}}
+			return json.Marshal(out)
+		}
+		embed := map[string]any{"title": cut(v.Label+": "+ev.Title, 250), "color": v.Color, "footer": map[string]any{"text": cut(v.Site, 200)}}
 		if v.URL != "" {
 			embed["url"] = v.URL
 		}
-		if v.Summary != "" {
-			embed["description"] = cut(v.Summary, 1000)
+		if ev.Summary != "" {
+			embed["description"] = cut(ev.Summary, 1000)
 		}
-		if v.User != "" {
-			embed["author"] = map[string]any{"name": cut(v.User, 200)}
+		if ev.User != "" {
+			embed["author"] = map[string]any{"name": cut(ev.User, 200)}
 		}
-		// 題や要約に @everyone と書かれても、呼び出しにしない
-		return json.Marshal(map[string]any{"embeds": []any{embed}, "allowed_mentions": map[string]any{"parse": []string{}}})
+		var fields []any
+		total := 0
+		for _, f := range ev.Fields {
+			if f.Value == "" || len(fields) == 25 { // Discord の上限
+				continue
+			}
+			value := cut(f.Value, 1000)
+			if total += len([]rune(f.Label)) + len([]rune(value)); total > 4500 {
+				break
+			}
+			fields = append(fields, map[string]any{"name": cut(f.Label, 250), "value": value, "inline": len([]rune(value)) < 40 && !strings.Contains(value, "\n")})
+		}
+		if fields != nil {
+			embed["fields"] = fields
+		}
+		out["embeds"] = []any{embed}
+		return json.Marshal(out)
 	case "slack":
-		esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace
-		title := esc(cut(v.Title, 250))
+		out := map[string]any{}
+		if h.Sender != "" {
+			out["username"] = h.Sender
+		}
+		if h.Message != "" {
+			out["text"] = fill(slackSafe.Replace)
+			return json.Marshal(out)
+		}
+		esc := slackSafe.Replace
+		title := esc(cut(ev.Title, 250))
 		if v.URL != "" {
 			title = "<" + v.URL + "|" + strings.ReplaceAll(title, "|", "¦") + ">"
 		}
-		text := "[" + esc(v.Site) + "] " + verb + ": " + title
-		if v.User != "" {
-			text += "（" + esc(v.User) + "）"
+		text := "[" + esc(v.Site) + "] " + esc(v.Label) + ": " + title
+		if ev.User != "" {
+			text += "（" + esc(ev.User) + "）"
 		}
-		if v.Summary != "" {
-			text += "\n" + esc(cut(v.Summary, 1000))
+		if ev.Summary != "" {
+			text += "\n" + esc(cut(ev.Summary, 1000))
 		}
-		return json.Marshal(map[string]any{"text": text})
+		for _, f := range ev.Fields {
+			if f.Value != "" {
+				text += "\n*" + esc(f.Label) + "*: " + esc(cut(f.Value, 1000))
+			}
+		}
+		out["text"] = text
+		return json.Marshal(out)
 	}
-	return json.Marshal(v)
+	if h.Message != "" {
+		b := []byte(fill(wiki.JSONEscape))
+		if !json.Valid(b) {
+			return nil, errors.New("文面が JSON になっていません")
+		}
+		return b, nil
+	}
+	out := map[string]any{"event": ev.Kind, "title": ev.Title, "site": v.Site}
+	for k, x := range map[string]string{"page": ev.Page, "url": v.URL, "user": ev.User, "summary": ev.Summary, "form": ev.Form} {
+		if x != "" {
+			out[k] = x
+		}
+	}
+	if len(ev.Fields) > 0 {
+		out["fields"] = ev.Fields
+	}
+	return json.Marshal(out)
 }
 
 func cut(s string, n int) string {

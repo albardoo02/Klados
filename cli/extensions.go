@@ -42,6 +42,24 @@ func (h *host) AddAuthProvider(p ext.AuthProvider) {
 	*h.providers = append(*h.providers, p)
 }
 
+func (h *host) RegisterEvent(k ext.EventKind) {
+	if !h.svc.RegisterEvent(k) {
+		h.err = fmt.Errorf("出来事の種類 %q が正しくないか、重なっています", k.Kind)
+	}
+}
+
+func (h *host) Emit(ctx context.Context, ev ext.Event) {
+	if h.notify {
+		h.svc.Emit(ctx, ev)
+	}
+}
+
+func (h *host) OnEvent(fn func(context.Context, ext.Event)) {
+	if h.notify {
+		h.svc.OnEvent(fn)
+	}
+}
+
 func (h *host) OnSaved(fn func(context.Context, ext.SavedEvent)) {
 	if h.notify {
 		h.svc.OnSaved(fn)

@@ -112,6 +112,9 @@ func cutKind(s string) (provider, kind string, ok bool) {
 
 type webhooksData struct {
 	Hooks   []wiki.Webhook
+	Events  []wiki.EventKind
+	Forms   []string
+	Holders [][2]string
 	BaseURL string
 	Error   string
 	Done    string
@@ -127,7 +130,11 @@ func (s *Server) renderWebhooks(w http.ResponseWriter, r *http.Request, code int
 		s.fail(w, r, err)
 		return
 	}
-	d.BaseURL = s.opts.BaseURL
+	if d.Forms, err = s.svc.FormNames(r.Context()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	d.BaseURL, d.Events, d.Holders = s.opts.BaseURL, s.svc.EventKinds(), wiki.Placeholders
 	s.render(w, r, code, "webhooks", "通知", d)
 }
 
@@ -139,7 +146,8 @@ func (s *Server) webhooksPost(w http.ResponseWriter, r *http.Request) {
 	switch r.PostFormValue("action") {
 	case "save":
 		err = s.svc.SaveWebhook(r.Context(), wiki.Webhook{ID: id, Name: r.PostFormValue("name"), URL: r.PostFormValue("url"), Format: r.PostFormValue("format"),
-			OnPublish: on("on_publish"), OnUpdate: on("on_update"), OnDelete: on("on_delete"), Enabled: id == 0 || on("enabled")})
+			Filter:  wiki.EventFilter{Events: r.PostForm["events"], Pages: wiki.SplitList(r.PostFormValue("pages")), Categories: wiki.SplitList(r.PostFormValue("categories")), Forms: wiki.SplitList(r.PostFormValue("forms"))},
+			Message: r.PostFormValue("message"), Sender: r.PostFormValue("sender"), Enabled: id == 0 || on("enabled")})
 		d.Done = "保存しました"
 	case "delete":
 		err = s.svc.DeleteWebhook(r.Context(), id)
@@ -175,13 +183,26 @@ func (s *Server) testWebhook(ctx context.Context, id int64) error {
 		if h.ID == id {
 			ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 			defer cancel()
-			if err := s.opts.Notifier.send(ctx, h, notice{Event: "test", Title: "通知のテスト", Page: FrontPage, Summary: "この通知が見えていれば、設定は正しくできています。"}); err != nil {
+			if err := s.opts.Notifier.send(ctx, h, sampleEvent(h)); err != nil {
 				return wiki.SettingsError("送れませんでした: " + err.Error())
 			}
 			return nil
 		}
 	}
 	return wiki.ErrNotFound
+}
+
+// sampleEvent はテスト送信の内容を、その送り先が受け取る出来事に合わせて作る
+func sampleEvent(h wiki.Webhook) wiki.Event {
+	ev := wiki.Event{Kind: "update", Title: "通知のテスト", Page: FrontPage, User: "見本", Summary: "この通知が見えていれば、設定は正しくできています。", Categories: []string{"見本"}, At: time.Now()}
+	if len(h.Filter.Events) > 0 {
+		ev.Kind = h.Filter.Events[0]
+	}
+	if ev.Kind == "form" {
+		ev.User, ev.Form, ev.Link = "", "contact", "/special/inbox"
+		ev.Fields = []wiki.Field{{Name: "お名前", Label: "お名前", Value: "見本 太郎"}, {Name: "内容", Label: "内容", Value: "これはテストです。\n実際に届いたものではありません。"}}
+	}
+	return ev
 }
 
 // ---- 外部アカウントの連携 ----

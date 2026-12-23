@@ -274,6 +274,7 @@ func (s *Service) LoginExternal(ctx context.Context, id Identity) (string, *User
 	}
 	defer tx.Rollback()
 	var u User
+	isNew := false
 	var created string
 	err = tx.QueryRowContext(ctx, `SELECT u.id, u.name, u.role, u.created_at, u.role_manual FROM user_identities i JOIN users u ON u.id = i.user_id
 		WHERE i.provider = ? AND i.subject = ?`, id.Provider, id.Subject).Scan(&u.ID, &u.Name, &u.Role, &created, &u.Manual)
@@ -318,6 +319,7 @@ func (s *Service) LoginExternal(ctx context.Context, id Identity) (string, *User
 			}
 			u.ID, _ = r.LastInsertId()
 			u.Name, u.Role, u.CreatedAt = name, role, now
+			isNew = true
 			break
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO user_identities (provider, subject, user_id, created_at) VALUES (?, ?, ?, ?)`,
@@ -333,6 +335,9 @@ func (s *Service) LoginExternal(ctx context.Context, id Identity) (string, *User
 	token, err := s.newSession(ctx, u.ID)
 	if err != nil {
 		return "", nil, err
+	}
+	if isNew {
+		s.Emit(ctx, Event{Kind: "signup", Title: u.Name, User: u.Name, Link: "/special/users", Summary: id.Provider + " でログイン（" + map[Role]string{RoleAdmin: "管理者", RoleEditor: "編集者"}[u.Role] + "）"})
 	}
 	return token, &u, nil
 }

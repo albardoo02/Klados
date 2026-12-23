@@ -22,7 +22,7 @@ const FooterPage = "Klados:Footer"
 // reserved は画面に使う URL の先頭。同じ名前のページは、短くせずに /wiki/ を付けて表示する
 var reserved = func() map[string]bool {
 	m := map[string]bool{}
-	for _, p := range strings.Fields("wiki edit blocks blocks-render source history revision diff move delete revert preview special media static auth account login logout feed.xml sitemap.xml robots.txt healthz favicon.ico") {
+	for _, p := range strings.Fields("wiki edit blocks blocks-render source history revision diff move delete revert preview special media static auth account forms custom.css login logout feed.xml sitemap.xml robots.txt healthz favicon.ico") {
 		m[p] = true
 	}
 	return m

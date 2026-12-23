@@ -53,12 +53,13 @@ type Options struct {
 
 // Server は Wiki の HTTP ハンドラ
 type Server struct {
-	svc       *wiki.Service
-	opts      Options
-	pages     map[string]*template.Template
-	limiter   *limiter
-	sites     []oauthSite
-	oauthHTTP *http.Client
+	svc         *wiki.Service
+	opts        Options
+	pages       map[string]*template.Template
+	limiter     *limiter
+	formLimiter *limiter
+	sites       []oauthSite
+	oauthHTTP   *http.Client
 }
 
 const (
@@ -75,7 +76,7 @@ func New(svc *wiki.Service, opts Options) (*Server, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	s := &Server{svc: svc, opts: opts, pages: map[string]*template.Template{}, limiter: newLimiter(10, 10*time.Minute),
+	s := &Server{svc: svc, opts: opts, pages: map[string]*template.Template{}, limiter: newLimiter(10, 10*time.Minute), formLimiter: newLimiter(10, 10*time.Minute),
 		sites: builtinSites(), oauthHTTP: &http.Client{Timeout: 10 * time.Second}}
 	funcs := template.FuncMap{
 		"pageURL":   wiki.URL,
@@ -113,7 +114,20 @@ func New(svc *wiki.Service, opts Options) (*Server, error) {
 		b, err := json.Marshal(v)
 		return string(b), err
 	}
-	funcs["newHook"] = func() wiki.Webhook { return wiki.Webhook{Format: "discord", OnPublish: true, OnUpdate: true} }
+	funcs["newHook"] = func() wiki.Webhook {
+		return wiki.Webhook{Format: "discord", Filter: wiki.EventFilter{Events: []string{"publish", "update"}}}
+	}
+	funcs["has"] = func(list []string, x string) bool {
+		for _, v := range list {
+			if v == x {
+				return true
+			}
+		}
+		return false
+	}
+	funcs["cssVersion"] = cssVersion
+	funcs["lines"] = func(list []string) string { return strings.Join(list, "\n") }
+	funcs["hookForm"] = func(h wiki.Webhook, d webhooksData) hookForm { return hookForm{Webhook: h, Page: d} }
 	names, err := fs.Glob(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -188,6 +202,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /special/sites", s.hostAdmin(s.sitesPost))
 	mux.HandleFunc("GET /special/starters", s.admin(s.starters))
 	mux.HandleFunc("POST /special/starters", s.admin(s.startersPost))
+	mux.HandleFunc("POST /forms/{name}", s.formPost)
+	mux.HandleFunc("GET /forms/{name}/thanks", s.formThanks)
+	mux.HandleFunc("GET /special/inbox", s.admin(s.inbox))
+	mux.HandleFunc("POST /special/inbox", s.admin(s.inboxPost))
+	mux.HandleFunc("GET /special/inbox.csv", s.admin(s.inboxCSV))
+	mux.HandleFunc("GET /custom.css", s.customCSS)
 	mux.HandleFunc("GET /special/logins", s.admin(s.loginSettings))
 	mux.HandleFunc("POST /special/logins", s.admin(s.loginSettingsPost))
 	mux.HandleFunc("GET /special/webhooks", s.admin(s.webhooks))
@@ -319,6 +339,12 @@ func crumbs(slug string) []string {
 	return out
 }
 
+// hookForm は通知の送り先 1 つ分の入力欄
+type hookForm struct {
+	wiki.Webhook
+	Page webhooksData
+}
+
 type pageData struct {
 	SiteTitle string
 	Site      wiki.Settings
@@ -329,6 +355,7 @@ type pageData struct {
 	Sidebar   template.HTML
 	Query     string
 	Locked    bool          // 非公開のサイトをログインせずに見ている（メニューなどを出さない）
+	Pending   int           // まだ対応していない、フォームの内容の数（管理者だけ）
 	HostAdmin bool          // ほかのサイトを管理できる
 	IsSite    bool          // 普通のサイトとして見せる
 	Nav       template.HTML // サイトのときの横のメニュー
@@ -353,11 +380,14 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	if site.Title != "" {
 		pd.SiteTitle = site.Title
 	}
-	if site.Accent != "" { // 保存するときに #rrggbb だけを通している
-		pd.Style = template.CSS(":root{--accent:" + site.Accent + "}")
-	}
+	pd.Style = themeStyle(site)
 	pd.Locked = pd.User == nil && s.private(r)
 	pd.HostAdmin = s.opts.Sites != nil && pd.User.IsAdmin()
+	if pd.User.IsAdmin() {
+		if pd.Pending, err = s.svc.PendingSubmissions(r.Context()); err != nil {
+			s.opts.Logger.Error("届いた内容を数えられません", "err", err)
+		}
+	}
 	part := func(slug string) template.HTML {
 		p, err := s.svc.Page(r.Context(), slug)
 		if err != nil || pd.Locked || !p.Public() {

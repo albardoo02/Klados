@@ -437,3 +437,20 @@ const klados = (() => {
   draw();
   preview();
 })();
+
+// デザインの組み合わせ。押すと欄に入るだけで、保存するまで変わらない
+(() => {
+  const box = document.querySelector(".presets");
+  if (!box) return;
+  const f = box.closest("form").elements;
+  const plain = { accent: "", background: "", text_color: "", radius: "", width: "", space: "", headings: "", header: "", font: "" };
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-preset]");
+    if (!b) return;
+    const v = { ...plain, ...JSON.parse(b.dataset.preset) };
+    f.use_accent.checked = !!v.accent;
+    f.use_colors.checked = !!(v.background || v.text_color);
+    for (const [k, x] of Object.entries(v)) if (x || !/^(accent|background|text_color)$/.test(k)) f[k].value = x;
+    for (const x of box.querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
+  });
+})();

@@ -90,6 +90,7 @@ func (s *Server) blockEditor(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	d.View.HTML = inertForms(d.View.HTML)
 	s.render(w, r, http.StatusOK, "blocks", "ブロックで編集: "+slug, d)
 }
 
@@ -114,6 +115,7 @@ func (s *Server) blockRender(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
+	v.HTML = inertForms(v.HTML)
 	reply(http.StatusOK, v)
 }
 

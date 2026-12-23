@@ -36,10 +36,15 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 	st := wiki.Settings{
 		Kind: r.PostFormValue("kind"), Private: r.PostFormValue("private"),
 		Title: r.PostFormValue("title"), Description: r.PostFormValue("description"), Font: r.PostFormValue("font"),
+		Radius: r.PostFormValue("radius"), Width: r.PostFormValue("width"), Space: r.PostFormValue("space"), Headings: r.PostFormValue("headings"), Header: r.PostFormValue("header"),
+		Dark: r.PostFormValue("dark"), CSS: strings.ReplaceAll(r.PostFormValue("css"), "\r\n", "\n"),
 		Logo: r.PostFormValue("logo"), ShareImage: r.PostFormValue("share_image"),
 	}
 	if r.PostFormValue("use_accent") == "1" {
 		st.Accent = r.PostFormValue("accent")
+	}
+	if r.PostFormValue("use_colors") == "1" {
+		st.Background, st.TextColor = r.PostFormValue("background"), r.PostFormValue("text_color")
 	}
 	err := s.svc.SaveSettings(r.Context(), st)
 	var bad wiki.SettingsError

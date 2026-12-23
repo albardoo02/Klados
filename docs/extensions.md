@@ -9,6 +9,8 @@
 | ログイン方法を増やす（OAuth など） | `AddAuthProvider` |
 | 編集できる人やページを絞る | `AddEditPolicy` |
 | 保存されたら外部に知らせる | `OnSaved` |
+| 「通知」の画面で選べる出来事を増やす | `RegisterEvent` と `Emit` |
+| フォームの受信など、すべての出来事で動く | `OnEvent` |
 | 設定を読む | `Setting`（環境変数 `KLADOS_<拡張名>_<キー>`） |
 
 **拡張は本体と同じ権限で動きます。** サンドボックスはないので、信頼できるものだけを組み込んでください。
@@ -103,6 +105,23 @@ go build -o klados .
 - **ログインできた人は編集者になります。** 誰でも編集できると困るときは、`Callback` で error を返して断るか、`AddEditPolicy` で絞ってください。error の文は画面に出るので、秘密の情報を含めないでください。
 - `Subject` には変更できる名前ではなく、数字の ID などを使ってください。
 - リバースプロキシの後ろでは `klados serve -base-url https://wiki.example.com -secure-cookie` のように外から見た URL を指定します。
+
+## 出来事を知らせるとき
+
+外部へ送る処理を自分で書かなくても、出来事を加えれば、送り先・条件・文面は管理者が「通知」の画面で決められます。
+
+```go
+h.RegisterEvent(ext.EventKind{Kind: "backup", Label: "バックアップが終わった", Color: 0x2C7A3F})
+
+h.Emit(ctx, ext.Event{
+	Kind:   "backup",
+	Title:  "バックアップが終わりました",
+	Fields: []ext.EventField{{Name: "size", Label: "大きさ", Value: "12 MB"}},
+})
+```
+
+`RegisterEvent` は `Setup` の中で呼びます。`Kind` は英小文字で始め、英小文字・数字・`-`・`_` だけを使います。
+逆に、届いたフォームを別のところへ登録するような処理は `OnEvent` で書きます（`Kind` が `form`、書かれた内容は `Fields`）。
 
 ## 編集ポリシーを作るとき
 
