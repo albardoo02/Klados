@@ -680,7 +680,7 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", m.MIME)
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	scope := "public"
-	if s.opts.Private {
+	if s.private(r) {
 		scope = "private" // 途中のキャッシュ（CDN など）に残さない
 	}
 	h.Set("Cache-Control", scope+", max-age=86400")

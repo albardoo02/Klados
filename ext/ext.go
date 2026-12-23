@@ -31,7 +31,9 @@ import (
 type Extension interface {
 	// Name は拡張の名前（英小文字で始まる英小文字・数字・-）。設定の環境変数名にも使う
 	Name() string
-	// Setup は起動時に 1 回だけ呼ばれ、機能を登録する。error を返すと Klados は起動しない
+	// Setup はサイトごとに 1 回ずつ呼ばれ、機能を登録する（サイトが 1 つなら起動時の 1 回だけ）。
+	// サイトの間で状態を混ぜないよう、必要な値は Setup の中で用意すること。
+	// error を返すと、そのサイトは開かない（本体のサイトなら Klados が起動しない）
 	Setup(Host) error
 }
 

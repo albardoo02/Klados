@@ -31,13 +31,32 @@ func backup(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	name, files, err := runBackup(ctx, *dataDir, fs.Arg(0), *keep, time.Now())
+	now := time.Now()
+	name, files, err := runBackup(ctx, *dataDir, fs.Arg(0), *keep, now)
 	if err != nil {
 		fmt.Fprintln(stderr, "エラー:", err)
 		return 1
 	}
+	// ほかのサイトも、同じ形で <dir>/sites/<識別名> に写す
+	others, err := filepath.Glob(filepath.Join(*dataDir, sitesDir, "[a-z0-9]*", "klados.db"))
+	if err != nil {
+		fmt.Fprintln(stderr, "エラー:", err)
+		return 1
+	}
+	code := 0
+	for _, p := range others {
+		dir := filepath.Dir(p)
+		id := filepath.Base(dir)
+		_, n, err := runBackup(ctx, dir, filepath.Join(fs.Arg(0), sitesDir, id), *keep, now)
+		if err != nil { // 1 つが失敗しても、ほかのサイトは写す
+			fmt.Fprintf(stderr, "エラー: サイト %s: %v\n", id, err)
+			code = 1
+			continue
+		}
+		fmt.Fprintf(stdout, "サイト %s を写しました（メディア %d 件）\n", id, n)
+	}
 	fmt.Fprintf(stdout, "%s を作り、メディア %d 件を写しました\n", name, files)
-	return 0
+	return code
 }
 
 // runBackup は dest に klados-<日時>.db と media/ を作る。メディアは増えた分だけを写す。

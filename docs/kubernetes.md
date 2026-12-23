@@ -66,6 +66,12 @@ spec:
       secretName: klados-tls
 ```
 
+## サイトを増やす
+
+本体のサイトに管理者でログインし、「ほかのサイト」から作ります。Pod も PVC も増やす必要はありません。
+作ったら、そのホスト名も同じ Service（`klados`）に向けます。Ingress なら `rules` にホスト名を足し、
+Cloudflare Tunnel なら同じ行き先でホスト名を足します。リバースプロキシは、元の `Host` ヘッダーをそのまま渡してください。
+
 ## 毎日バックアップする
 
 `deploy/k8s/backup.yaml` を `kustomization.yaml` の `resources` に加えると、動かしたまま毎日バックアップします。

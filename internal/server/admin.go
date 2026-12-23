@@ -12,9 +12,10 @@ import (
 
 type settingsData struct {
 	wiki.Settings
-	DefaultTitle string
-	Saved        bool
-	Error        string
+	DefaultTitle  string
+	ForcedPrivate bool // -private で起動していて、画面では変えられない
+	Saved         bool
+	Error         string
 }
 
 func (s *Server) settingsForm(w http.ResponseWriter, r *http.Request) {
@@ -27,13 +28,13 @@ func (s *Server) settingsForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, code int, d settingsData) {
-	d.DefaultTitle = s.opts.SiteTitle
+	d.DefaultTitle, d.ForcedPrivate = s.opts.SiteTitle, s.opts.Private
 	s.render(w, r, code, "settings", "サイトの設定", d)
 }
 
 func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 	st := wiki.Settings{
-		Kind:  r.PostFormValue("kind"),
+		Kind: r.PostFormValue("kind"), Private: r.PostFormValue("private"),
 		Title: r.PostFormValue("title"), Description: r.PostFormValue("description"), Font: r.PostFormValue("font"),
 		Logo: r.PostFormValue("logo"), ShareImage: r.PostFormValue("share_image"),
 	}

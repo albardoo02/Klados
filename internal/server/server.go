@@ -47,6 +47,8 @@ type Options struct {
 	Notifier *Notifier
 	// GitHub は GitHub への記録。nil なら動いていない
 	GitHub *ghsync.Syncer
+	// Sites はほかのサイトの管理。本体のサイトだけに渡す
+	Sites SiteManager
 }
 
 // Server は Wiki の HTTP ハンドラ
@@ -182,6 +184,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /special/menu", s.editor(s.menuSave))
 	mux.HandleFunc("GET /special/github", s.admin(s.github))
 	mux.HandleFunc("POST /special/github", s.admin(s.githubPost))
+	mux.HandleFunc("GET /special/sites", s.hostAdmin(s.sitesPage))
+	mux.HandleFunc("POST /special/sites", s.hostAdmin(s.sitesPost))
+	mux.HandleFunc("GET /special/starters", s.admin(s.starters))
+	mux.HandleFunc("POST /special/starters", s.admin(s.startersPost))
 	mux.HandleFunc("GET /special/logins", s.admin(s.loginSettings))
 	mux.HandleFunc("POST /special/logins", s.admin(s.loginSettingsPost))
 	mux.HandleFunc("GET /special/webhooks", s.admin(s.webhooks))
@@ -240,15 +246,21 @@ func (s *Server) withUser(next http.Handler) http.Handler {
 	})
 }
 
+// private はログインした人だけに見せるサイトかを返す。設定を読めないときは、見せないほうに倒す
+func (s *Server) private(r *http.Request) bool {
+	if s.opts.Private {
+		return true
+	}
+	st, err := s.svc.Settings(r.Context())
+	return err != nil || st.Private == "1"
+}
+
 // gate は非公開のサイトで、ログインしていない人をログイン画面へ送る
 func (s *Server) gate(next http.Handler) http.Handler {
-	if !s.opts.Private {
-		return next
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 見せてよいものだけを挙げる。経路を足したときに公開されてしまわないようにするため
 		open := r.URL.Path == "/login" || r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/static/") || strings.HasPrefix(r.URL.Path, "/auth/")
-		if userFrom(r) == nil && !open {
+		if userFrom(r) == nil && !open && s.private(r) {
 			s.toLogin(w, r)
 			return
 		}
@@ -317,6 +329,7 @@ type pageData struct {
 	Sidebar   template.HTML
 	Query     string
 	Locked    bool          // 非公開のサイトをログインせずに見ている（メニューなどを出さない）
+	HostAdmin bool          // ほかのサイトを管理できる
 	IsSite    bool          // 普通のサイトとして見せる
 	Nav       template.HTML // サイトのときの横のメニュー
 	Footer    template.HTML // サイトのときのフッター
@@ -343,7 +356,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	if site.Accent != "" { // 保存するときに #rrggbb だけを通している
 		pd.Style = template.CSS(":root{--accent:" + site.Accent + "}")
 	}
-	pd.Locked = s.opts.Private && pd.User == nil
+	pd.Locked = pd.User == nil && s.private(r)
+	pd.HostAdmin = s.opts.Sites != nil && pd.User.IsAdmin()
 	part := func(slug string) template.HTML {
 		p, err := s.svc.Page(r.Context(), slug)
 		if err != nil || pd.Locked || !p.Public() {

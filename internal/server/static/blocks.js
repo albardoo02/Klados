@@ -279,6 +279,14 @@
     ["部品", [["ボタン", () => block("button", { label: "ボタン", attrs: [{ key: "href", value: "/" }] })], ["注意書き", () => block("note", { attrs: [{ key: "type", value: "note" }], children: [text("内容を書きます。")] })],
       ["折りたたみ", () => block("details", { label: "見出し", children: [text("中身を書きます。")] })], ["目次", () => block("toc")], ["記事の一覧", () => block("posts")]]],
   ];
+  const many = (attrs, ...children) => block("section", { attrs: Object.entries(attrs).map(([key, value]) => ({ key, value })), children });
+  palette.push(["ひとまとまり", [
+    ["呼びかけ", () => many({ bg: "accent", pad: "lg", align: "center" }, text("## はじめてみませんか"), text("ひとことの説明を書きます。"), block("button", { label: "くわしく見る", attrs: [{ key: "href", value: "/" }] }))],
+    ["特徴 3 つ", () => many({ pad: "lg" }, text("## 特徴"), block("cards", { children: [card("特徴 1"), card("特徴 2"), card("特徴 3")] }))],
+    ["画像と文章", () => block("columns", { children: [block("column", { children: [block("image", { attrs: [{ key: "src", value: "" }] })] }), block("column", { children: [text("## 見出し"), text("画像の説明や、伝えたいことを書きます。")] })] })],
+    ["料金表", () => many({ pad: "md" }, text("## 料金"), text("| 内容 | 料金 |\n|---|---:|\n| 項目 A | 1,000 円 |\n| 項目 B | 2,000 円 |"))],
+    ["よくある質問", () => many({ pad: "md" }, text("## よくある質問"), block("details", { label: "質問 1", children: [text("答えを書きます。")] }), block("details", { label: "質問 2", children: [text("答えを書きます。")] }))],
+    ["新しい記事", () => many({ pad: "md" }, text("## お知らせ"), block("posts", { attrs: [{ key: "limit", value: "3" }] }))]]]);
   const known = new Set(["image", "gallery", "embed", "hero", "section", "columns", "column", "cards", "card", "spacer", "button", "note", "details", "toc", "posts"]);
   const extra = [...kinds.values()].filter((k) => !known.has(k.name)); // 拡張が加えたブロック
   if (extra.length) palette.push(["拡張", extra.map((k) => [k.title, () => block(k.name)])]);

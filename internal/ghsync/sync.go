@@ -321,7 +321,11 @@ func (s *Syncer) push(ctx context.Context, cfg wiki.GitHubConfig, sent map[strin
 	if err != nil {
 		return err
 	}
-	if s.opts.Private && !info.Private {
+	st, err := s.svc.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	if (s.opts.Private || st.Private == "1") && !info.Private {
 		return errors.New("このサイトは非公開なので、公開リポジトリには送りません。リポジトリを非公開にしてください")
 	}
 	by := person{Name: author, Email: s.email(), Date: at}

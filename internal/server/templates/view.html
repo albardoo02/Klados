@@ -28,6 +28,7 @@
 {{- if and $.IsSite (not $.User)}}<p>お探しのページは見つかりませんでした。</p><p><a class="button" href="/">トップへ戻る</a></p>
 {{- else}}
 <p>「{{.Slug}}」というページはまだありません。</p>
+{{- if and (eq .Slug "index") $.User.IsAdmin}}<p><a class="button" href="/special/starters">ひな形から始める</a></p>{{end}}
 {{- if $.User}}<p><a class="button" href="{{actionURL "blocks" .Slug}}">このページを作る</a> <a href="{{actionURL "edit" .Slug}}">Markdown で作る</a></p>{{else}}<p><a href="/login">ログイン</a>するとページを作れます。</p>{{end}}
 {{- end}}
 {{- end}}

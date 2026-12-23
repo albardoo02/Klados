@@ -8,6 +8,7 @@
     <label class="check"><input type="radio" name="kind" value=""{{if not .IsSite}} checked{{end}}> <span><b>Wiki</b><br><small>左メニュー、履歴、リンク元などを読む人にも見せます</small></span></label>
     <label class="check"><input type="radio" name="kind" value="site"{{if .IsSite}} checked{{end}}> <span><b>普通のサイト</b><br><small>横のメニューと短い URL（/about）を使い、履歴などは編集者だけに見せます</small></span></label>
   </fieldset>
+  <label class="check"><input type="checkbox" name="private" value="1"{{if or .ForcedPrivate (eq .Private "1")}} checked{{end}}{{if .ForcedPrivate}} disabled{{end}}> <span>ログインした人だけに見せる{{if .ForcedPrivate}}<br><small>起動するときの -private で決まっています</small>{{end}}</span></label>
   <label>サイトの名前 <input type="text" name="title" autocomplete="off" data-1p-ignore value="{{.Title}}" maxlength="60" placeholder="{{.DefaultTitle}}"></label>
   <label>説明 <input type="text" name="description" value="{{.Description}}" maxlength="200"></label>
   <label>書体

@@ -22,9 +22,7 @@ import (
 
 	"github.com/albardoo02/klados/ext"
 	"github.com/albardoo02/klados/internal/db"
-	"github.com/albardoo02/klados/internal/ghsync"
 	"github.com/albardoo02/klados/internal/legacy"
-	"github.com/albardoo02/klados/internal/server"
 	"github.com/albardoo02/klados/internal/wiki"
 	"golang.org/x/term"
 )
@@ -137,32 +135,17 @@ func serve(args []string, stderr io.Writer) int {
 		return 2
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	svc, closeDB, err := openService(*dataDir)
-	if err != nil {
-		log.Error("データベースを開けません", "err", err)
-		return 1
-	}
-	defer closeDB()
-	providers, err := setupExtensions(ext.Registered(), svc, log, true)
+	host, err := newSiteHost(*dataDir, siteConfig{
+		title: *title, baseURL: *baseURL, secure: *secure, private: *private, proxies: proxies, log: log, exts: ext.Registered(),
+	})
 	if err != nil {
 		log.Error("起動できません", "err", err)
 		return 1
 	}
-	opts := server.Options{
-		SiteTitle: *title, SecureCookie: *secure, Logger: log, BaseURL: *baseURL, AuthProviders: providers, Private: *private, TrustedProxies: proxies,
-	}
-	notifier := server.StartNotifier(svc, opts)
-	opts.Notifier = notifier
-	github := ghsync.Start(svc, ghsync.Options{Logger: log, Private: *private, BaseURL: *baseURL, Title: *title})
-	opts.GitHub = github
-	srv, err := server.New(svc, opts)
-	if err != nil {
-		log.Error("起動できません", "err", err)
-		return 1
-	}
+	defer host.close()
 	hs := &http.Server{
 		Addr:              *addr,
-		Handler:           srv.Handler(),
+		Handler:           host,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       2 * time.Minute,
 		WriteTimeout:      2 * time.Minute,
@@ -170,31 +153,6 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// 終わるときは、保存後の処理 → 通知の順に待つ（処理の中で通知を加えるため）
-	defer func() {
-		svc.Wait()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		notifier.Close(ctx)
-		github.Close(ctx)
-	}()
-	due := make(chan struct{})
-	go func() { // 予約の時刻が来たページを知らせる
-		defer close(due)
-		t := time.NewTicker(30 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				if err := svc.PublishDue(ctx); err != nil && ctx.Err() == nil {
-					log.Error("予約の公開を知らせられません", "err", err)
-				}
-			}
-		}
-	}()
-	defer func() { stop(); <-due }()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.ListenAndServe() }()
 	log.Info("Klados を起動しました", "addr", *addr, "data", *dataDir, "version", version)

@@ -1,0 +1,26 @@
+{{define "starter-list"}}
+<div class="starters">
+{{- range .}}
+  <label class="starter"><input type="radio" name="starter" value="{{.ID}}" required>
+    <span class="starter-look starter-{{.ID}}" aria-hidden="true"{{with .Accent}} style="--accent: {{.}}"{{end}}><i></i><i></i><i></i><i></i></span>
+    <strong>{{.Title}}</strong><small>{{.Description}}</small></label>
+{{- end}}
+</div>
+{{end}}
+{{define "main"}}{{with .Data}}
+<h1>ひな形</h1>
+{{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{- with .Result}}
+<div class="notice">
+  {{- if .Added}}<p>次のページを作りました。文章を書き換えて使ってください。</p>
+  <ul>{{range .Added}}<li><a href="{{pageURL .}}">{{.}}</a> — <a href="{{actionURL "blocks" .}}">ブロックで編集</a></li>{{end}}</ul>{{end}}
+  {{- if .Skipped}}<p>すでにあったので、変えなかったページ: {{range $i, $x := .Skipped}}{{if $i}}、{{end}}{{$x}}{{end}}</p>{{end}}
+</div>
+{{- end}}
+<p>選んだひな形のページとメニューを、このサイトに加えます。すでにあるページは書き換えません。サイトの種類は、ひな形に合わせて変わります。</p>
+{{- if gt .Pages 3}}<p class="notice">このサイトには、すでに {{.Pages}} ページあります。ひな形は、始めたばかりのサイトに使うのが向いています。</p>{{end}}
+<form method="post" action="/special/starters">
+{{template "starter-list" .Starters}}
+<button type="submit">このひな形を使う</button>
+</form>
+{{end}}{{end}}

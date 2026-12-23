@@ -35,7 +35,9 @@
     <button type="button" class="icon-button nav-toggle" data-action="nav" aria-label="メニュー" aria-expanded="false">☰</button>
     {{- end}}
     <a class="site-brand" href="/">
+{{- if or .Site.Logo (not .IsSite)}}
       <img src="{{if and .Site.Logo (not .Locked)}}/media/{{esc .Site.Logo}}{{else}}{{asset "icon.svg"}}{{end}}" alt="" width="32" height="32">
+      {{- end}}
       <span><span class="site-title">{{.SiteTitle}}</span>{{if and .Site.Description (not .Locked) (not .IsSite)}}<span class="site-desc">{{.Site.Description}}</span>{{end}}</span>
     </a>
     {{- with .Nav}}<nav class="site-nav" aria-label="メニュー">{{.}}</nav>{{end}}
@@ -61,6 +63,10 @@
           <a href="/special/posts">記事</a>
           <a href="{{actionURL "edit" "Klados:Footer"}}">フッターを編集</a>
           {{- end}}
+          {{- if .HostAdmin}}
+          <a href="/special/sites">ほかのサイト</a>
+          {{- end}}
+          <a href="/special/starters">ひな形</a>
           <a href="/special/users">利用者</a>
           <a href="/special/logins">ログイン方法</a>
           <a href="/special/webhooks">通知</a>

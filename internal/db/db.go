@@ -185,6 +185,15 @@ CREATE TABLE github_files (
 	hash TEXT NOT NULL
 );
 `,
+	// 同じ Klados で動かすほかのサイト（本体のサイトのデータベースだけで使う）
+	`
+CREATE TABLE sites (
+	id         TEXT PRIMARY KEY,
+	hosts      TEXT NOT NULL,
+	enabled    INTEGER NOT NULL,
+	created_at TEXT NOT NULL
+);
+`,
 }
 
 // Open はデータベースを開き、未適用のスキーマ変更を適用する

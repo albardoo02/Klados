@@ -1,0 +1,41 @@
+{{define "main"}}{{with .Data}}
+<h1>ほかのサイト</h1>
+{{- if .Done}}<p class="notice">{{.Done}}</p>{{end}}
+{{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<p class="meta">この Klados で動かす、別のサイトです。アクセスされたホスト名で切り替わります。ページ・画像・利用者・設定は、サイトごとに分かれています。</p>
+{{- range .Sites}}
+<section class="card">
+  <h2>{{.Title}} {{if .Running}}<span class="badge on">公開中</span>{{else if .Problem}}<span class="badge">開けません</span>{{else}}<span class="badge">停止中</span>{{end}}</h2>
+  {{- if .Problem}}<p class="error">{{.Problem}}</p>{{end}}
+  <p class="meta">{{with .URL}}<a href="{{.}}" rel="noopener">{{.}}</a> ・ {{end}}識別名 <code>{{.ID}}</code>{{if .Running}} ・ {{.Pages}} ページ{{end}} ・ {{day .CreatedAt}} 作成</p>
+  <form class="form" method="post" action="/special/sites">
+    <input type="hidden" name="action" value="update"><input type="hidden" name="id" value="{{.ID}}">
+    <label>ホスト名（空白で区切って複数。最初のものを正式な URL に使います） <input type="text" name="hosts" value="{{.HostList}}" autocomplete="off" data-1p-ignore></label>
+    <label class="check"><input type="checkbox" name="enabled" value="1"{{if .Enabled}} checked{{end}}> 公開する</label>
+    <button type="submit">保存</button>
+  </form>
+  <details class="danger-zone"><summary>サイトを外す</summary>
+    <form method="post" action="/special/sites"><input type="hidden" name="action" value="remove"><input type="hidden" name="id" value="{{.ID}}">
+      <p>サイトを止めて一覧から外します。データは消さず、サーバーの中に残します。確認のため識別名を入力してください。</p>
+      <input type="text" name="confirm" required placeholder="{{.ID}}" autocomplete="off"> <button type="submit" class="danger">外す</button></form>
+  </details>
+</section>
+{{- end}}
+<section class="card">
+  <h2>サイトを作る</h2>
+  <form class="form wide-form" method="post" action="/special/sites">
+    <input type="hidden" name="action" value="create">
+    <label>サイトの名前 <input type="text" name="title" value="{{.Input.Title}}" required maxlength="60" autocomplete="off" data-1p-ignore></label>
+    <label><span>識別名 <small>データの置き場所の名前。英小文字・数字・-。後から変えられません</small></span> <input type="text" name="id" value="{{.Input.ID}}" required pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="40" autocomplete="off" data-1p-ignore></label>
+    <label><span>ホスト名 <small>例: blog.example.com</small></span> <input type="text" name="hosts" value="{{.HostText}}" required autocomplete="off" data-1p-ignore></label>
+    <label><span>管理者のパスワード <small>空なら、あなたの今のパスワードと同じになります（名前は {{$.User.Name}}）</small></span> <input type="password" name="password" minlength="10" autocomplete="new-password"></label>
+    <fieldset class="kinds"><legend>ひな形</legend>
+      <label class="check"><input type="radio" name="starter" value=""{{if eq .Input.Starter ""}} checked{{end}}> <span><b>白紙</b></span></label>
+      {{- range .Starters}}
+      <label class="check"><input type="radio" name="starter" value="{{.ID}}"{{if eq $.Data.Input.Starter .ID}} checked{{end}}> <span><b>{{.Title}}</b><br><small>{{.Description}}</small></span></label>
+      {{- end}}
+    </fieldset>
+    <button type="submit">作る</button>
+  </form>
+</section>
+{{end}}{{end}}
