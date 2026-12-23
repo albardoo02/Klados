@@ -1,0 +1,45 @@
+{{define "main"}}{{with .Data}}
+{{template "admin-tabs" "github"}}
+<h1>GitHub への記録</h1>
+{{- if .Done}}<p class="notice">{{.Done}}</p>{{end}}
+{{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<p class="meta">ページを保存するたびに、その内容を GitHub のリポジトリに 1 コミットずつ記録します。差分やバックアップとして使えます。Wiki が正本なので、GitHub の側で直した内容は Wiki に反映されません。</p>
+<section class="card">
+  <h2>記録先 {{if .Ready}}<span class="badge on">有効</span>{{else}}<span class="badge">無効</span>{{end}}{{if .Busy}} <span class="badge">送っています…</span>{{end}}</h2>
+  {{- if and .Ready (not .LastAt.IsZero)}}
+  <p class="{{if .LastError}}error{{else}}meta{{end}}">最後の同期: {{date .LastAt}}{{if .LastError}} — {{.LastError}}{{else}} — 成功（送ったファイル {{.Sent}} 件）{{end}}
+    {{- if .LastCommit}} <a href="{{.URL "commits" ""}}" rel="noopener">コミットの一覧を見る</a>{{end}}</p>
+  {{- end}}
+  <form class="form" method="post" action="/special/github">
+    <input type="hidden" name="action" value="save">
+    <label>リポジトリ <input type="text" name="repo" value="{{.Repo}}" placeholder="持ち主/名前" autocomplete="off" data-1p-ignore></label>
+    <label>ブランチ <input type="text" name="branch" value="{{.Branch}}" autocomplete="off" data-1p-ignore></label>
+    <label><span>置き場所 <small>空なら最上位。この中に content と media ができます</small></span> <input type="text" name="dir" value="{{.Dir}}" autocomplete="off" data-1p-ignore></label>
+    <label>トークン <input type="password" name="token" autocomplete="new-password" data-1p-ignore placeholder="{{if .Token}}設定済み（変えるときだけ入力）{{else}}github_pat_…{{end}}"></label>
+    <label class="check"><input type="checkbox" name="media" value="1"{{if .Media}} checked{{end}}> 画像も送る（最初は 1 秒に 1 枚ほどで送ります）</label>
+    <label class="check"><input type="checkbox" name="enabled" value="1"{{if .Enabled}} checked{{end}}> 記録する</label>
+    <button type="submit">保存</button>
+  </form>
+  {{- if .Ready}}
+  <div class="card-actions"><form method="post" action="/special/github"><input type="hidden" name="action" value="sync"><button type="submit" class="secondary">今すぐ同期する</button></form></div>
+  {{- end}}
+</section>
+<details class="help"><summary>トークンの作り方</summary>
+  <ol>
+    <li>GitHub で、記録に使うリポジトリを作ります（空で構いません）。</li>
+    <li>Settings → Developer settings → Personal access tokens → <strong>Fine-grained tokens</strong> → Generate new token を開きます。</li>
+    <li>Repository access で <strong>Only select repositories</strong> を選び、そのリポジトリだけを指定します。</li>
+    <li>Permissions の Repository permissions で、<strong>Contents</strong> を <strong>Read and write</strong> にします。ほかは要りません。</li>
+    <li>できたトークンを上の欄に貼ります。期限が切れると記録が止まるので、更新したら貼り直してください。</li>
+  </ol>
+</details>
+<details class="help"><summary>何が送られるか</summary>
+  <ul>
+    <li>公開中のページの Markdown と、画像。左メニューも含みます。</li>
+    <li>編集した人の<strong>利用者名</strong>と変更の要約が、コミットに入ります。</li>
+    <li>下書きと、公開予約の時刻の前のページは送りません。公開後に下書きへ戻すと、ファイルは消えますが<strong>過去のコミットには残ります</strong>。</li>
+    <li>利用者・パスワード・設定と、これまでの編集履歴は送りません。</li>
+    <li>戻すときは、リポジトリを手元に置いて <code>klados load -data ./data リポジトリの場所</code> を実行します。</li>
+  </ul>
+</details>
+{{end}}{{end}}

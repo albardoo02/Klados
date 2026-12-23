@@ -133,7 +133,7 @@ button.link { background: none; border: 0; color: var(--link); padding: 0; }
 .page-head { display: flex; align-items: baseline; gap: var(--space-md); flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: var(--space-md); }
 .page-head h1 { margin: 0; font-size: 1.8rem; flex: 1; }
 .page-head nav a { font-size: .93rem; }
-.page-tabs { display: flex; align-items: flex-end; gap: .15rem; border-bottom: 1px solid var(--line); margin-bottom: 1.1rem; font-size: .88rem; }
+.page-tabs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .15rem; border-bottom: 1px solid var(--line); margin-bottom: 1.1rem; font-size: .88rem; }
 .page-tabs > a { padding: .4rem .9rem; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--text-sub); text-decoration: none; white-space: nowrap; margin-bottom: -1px; }
 .page-tabs > a:hover { color: var(--text); background: var(--muted); }
 .page-tabs > a.on { color: var(--link); font-weight: 700; border-color: var(--line); background: var(--bg); }

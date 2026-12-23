@@ -58,6 +58,7 @@
           <a href="/special/users">利用者</a>
           <a href="/special/logins">ログイン方法</a>
           <a href="/special/webhooks">通知</a>
+          <a href="/special/github">GitHub</a>
           <a href="/special/trash">ゴミ箱</a>
           {{- end}}
           <form action="/logout" method="post"><button>ログアウト</button></form>
@@ -120,5 +121,6 @@
   <a href="/special/logins"{{if eq . "logins"}} class="on"{{end}}>ログイン方法</a>
   <a href="/special/users"{{if eq . "users"}} class="on"{{end}}>利用者</a>
   <a href="/special/webhooks"{{if eq . "webhooks"}} class="on"{{end}}>通知</a>
+  <a href="/special/github"{{if eq . "github"}} class="on"{{end}}>GitHub</a>
 </nav>
 {{end}}

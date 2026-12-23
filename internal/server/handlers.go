@@ -264,6 +264,7 @@ func (s *Server) random(w http.ResponseWriter, r *http.Request) {
 
 type historyData struct {
 	Slug      string
+	GitHubURL string // GitHub に記録しているとき、そのファイルの履歴
 	Revisions []wiki.Revision
 }
 
@@ -286,7 +287,13 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "history", "履歴: "+page.Title, historyData{Slug: slug, Revisions: revs})
+	d := historyData{Slug: slug, Revisions: revs}
+	if userFrom(r) != nil && page.Public() { // 非公開のリポジトリのこともあるので、ログインしている人だけに出す
+		if cfg, err := s.svc.GitHub(r.Context()); err == nil && cfg.Ready() {
+			d.GitHubURL = cfg.URL("commits", cfg.PagePath(slug))
+		}
+	}
+	s.render(w, r, http.StatusOK, "history", "履歴: "+page.Title, d)
 }
 
 func (s *Server) revisionParam(w http.ResponseWriter, r *http.Request, key string) (*wiki.Revision, bool) {

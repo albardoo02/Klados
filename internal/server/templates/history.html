@@ -1,6 +1,7 @@
 {{define "main"}}{{with .Data}}
 {{template "tabs" (tabs $.User .Slug "history" true)}}
 <h1 class="page-title">履歴: {{.Slug}}</h1>
+{{- with .GitHubURL}}<p><a href="{{.}}" rel="noopener">GitHub で履歴を見る</a></p>{{end}}
 <table class="list">
   <thead><tr><th>日時</th><th>編集者</th><th>差</th><th>要約</th><th></th></tr></thead>
   <tbody>

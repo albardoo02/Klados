@@ -22,7 +22,7 @@ type LoadReport struct {
 	Skipped      []string
 }
 
-// Load は `klados import legacy` の出力（content/ と media/）を取り込む。
+// Load は `klados import legacy` の出力や、GitHub に記録したリポジトリ（content/ と media/）を取り込む。
 // 既にあるページには新しい版として重ね、同じ内容なら何もしない。
 func (s *Service) Load(ctx context.Context, dir string) (*LoadReport, error) {
 	rep := &LoadReport{}
@@ -58,19 +58,14 @@ func (s *Service) Load(ctx context.Context, dir string) (*LoadReport, error) {
 		if err != nil {
 			return err
 		}
-		slug := strings.TrimSuffix(filepath.ToSlash(rel), path.Ext(rel))
+		// 名前はファイルの場所から決める。frontmatter の slug は、ページを移動したあと古いままのことがある
+		slug := PageFromFile(strings.TrimSuffix(filepath.ToSlash(rel), path.Ext(rel)))
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
 		source := string(data)
-		at := time.Time{}
-		if fmSlug, updated := loadMeta(source); fmSlug != "" || !updated.IsZero() {
-			if fmSlug != "" {
-				slug = fmSlug
-			}
-			at = updated
-		}
+		at := loadUpdated(source)
 		res, err := s.Save(ctx, SaveInput{Slug: slug, Source: source, Summary: "旧 Klados から移行", UserName: ImportUser, At: at})
 		if err != nil {
 			rep.Skipped = append(rep.Skipped, fmt.Sprintf("%s: %v", rel, err))
@@ -87,21 +82,20 @@ func (s *Service) Load(ctx context.Context, dir string) (*LoadReport, error) {
 	return rep, nil
 }
 
-func loadMeta(source string) (slug string, updated time.Time) {
+func loadUpdated(source string) time.Time {
 	if !strings.HasPrefix(source, "---\n") {
-		return "", time.Time{}
+		return time.Time{}
 	}
 	end := strings.Index(source[3:], "\n---\n")
 	if end < 0 {
-		return "", time.Time{}
+		return time.Time{}
 	}
 	var m struct {
-		Slug    string `yaml:"slug"`
 		Updated string `yaml:"updated"`
 	}
 	if yaml.Unmarshal([]byte(source[4:3+end]), &m) != nil {
-		return "", time.Time{}
+		return time.Time{}
 	}
 	t, _ := time.Parse(time.RFC3339, m.Updated)
-	return m.Slug, t
+	return t
 }

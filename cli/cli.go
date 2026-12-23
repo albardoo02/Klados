@@ -22,6 +22,7 @@ import (
 
 	"github.com/albardoo02/klados/ext"
 	"github.com/albardoo02/klados/internal/db"
+	"github.com/albardoo02/klados/internal/ghsync"
 	"github.com/albardoo02/klados/internal/legacy"
 	"github.com/albardoo02/klados/internal/server"
 	"github.com/albardoo02/klados/internal/wiki"
@@ -42,7 +43,7 @@ const usage = `使い方:
   klados import legacy [-github <github形式.zip>] [-media <media.zip>] [-out <dir>] [-dry-run] [-json] <site-export.zip>
       旧 Klados のエクスポートを新しい記法に変換して書き出す
   klados load [-data ./data] <dir>
-      import legacy の出力を Wiki に取り込む
+      import legacy の出力か、GitHub に記録したリポジトリを Wiki に取り込む
   klados media external [-data ./data]
       外部のサイトから直接表示している画像を、サイトごとに数える
   klados media fetch [-data ./data] <サイト>...
@@ -152,6 +153,8 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	notifier := server.StartNotifier(svc, opts)
 	opts.Notifier = notifier
+	github := ghsync.Start(svc, ghsync.Options{Logger: log, Private: *private, BaseURL: *baseURL, Title: *title})
+	opts.GitHub = github
 	srv, err := server.New(svc, opts)
 	if err != nil {
 		log.Error("起動できません", "err", err)
@@ -173,6 +176,7 @@ func serve(args []string, stderr io.Writer) int {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		notifier.Close(ctx)
+		github.Close(ctx)
 	}()
 	due := make(chan struct{})
 	go func() { // 予約の時刻が来たページを知らせる

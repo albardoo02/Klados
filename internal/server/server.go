@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/albardoo02/klados/internal/ghsync"
 	"github.com/albardoo02/klados/internal/markup"
 	"github.com/albardoo02/klados/internal/wiki"
 )
@@ -44,6 +45,8 @@ type Options struct {
 	TrustedProxies []netip.Prefix
 	// Notifier は設定画面からのテスト送信に使う。nil なら通知は動いていない
 	Notifier *Notifier
+	// GitHub は GitHub への記録。nil なら動いていない
+	GitHub *ghsync.Syncer
 }
 
 // Server は Wiki の HTTP ハンドラ
@@ -175,6 +178,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /special/users", s.admin(s.usersPost))
 	mux.HandleFunc("GET /special/menu", s.editor(s.menuForm))
 	mux.HandleFunc("POST /special/menu", s.editor(s.menuSave))
+	mux.HandleFunc("GET /special/github", s.admin(s.github))
+	mux.HandleFunc("POST /special/github", s.admin(s.githubPost))
 	mux.HandleFunc("GET /special/logins", s.admin(s.loginSettings))
 	mux.HandleFunc("POST /special/logins", s.admin(s.loginSettingsPost))
 	mux.HandleFunc("GET /special/webhooks", s.admin(s.webhooks))

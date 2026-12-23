@@ -425,3 +425,32 @@ func TestPayloadFormats(t *testing.T) {
 		t.Errorf("json: %s", b)
 	}
 }
+
+func TestGitHubPage(t *testing.T) {
+	admin, anon, svc := newTestServer(t)
+	ctx := context.Background()
+	for _, m := range []string{"GET", "POST"} {
+		res, _ := anon.do(m, "/special/github", url.Values{"action": {"sync"}}, nil)
+		expect(t, res, http.StatusForbidden)
+	}
+	if _, err := svc.Save(ctx, wiki.SaveInput{Slug: "技/炎", Source: "x\n", UserName: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SaveGitHub(ctx, wiki.GitHubConfig{Repo: "me/wiki", Token: "github_pat_secret", Dir: "d", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	admin.login()
+	res, body := admin.get("/special/github")
+	expect(t, res, http.StatusOK)
+	if strings.Contains(body, "github_pat_secret") || !strings.Contains(body, "設定済み") || !strings.Contains(body, "me/wiki") {
+		t.Errorf("github page:\n%s", body)
+	}
+	history := "/history/" + url.PathEscape("技") + "/" + url.PathEscape("炎")
+	want := "https://github.com/me/wiki/commits/main/d/content/" + url.PathEscape("技") + "/" + url.PathEscape("炎") + ".md"
+	if _, body = admin.get(history); !strings.Contains(body, want) {
+		t.Errorf("history has no link to GitHub:\n%s", body)
+	}
+	if _, body = anon.get(history); strings.Contains(body, "github.com/me/wiki") {
+		t.Error("readers see the repository name")
+	}
+}

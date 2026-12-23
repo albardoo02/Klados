@@ -165,6 +165,26 @@ ALTER TABLE users ADD COLUMN role_manual INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE pages ADD COLUMN announce INTEGER NOT NULL DEFAULT 0;
 UPDATE pages SET announce = 1 WHERE draft = 0 AND publish_at > unixepoch();
 `,
+	// GitHub への記録の設定と、送ったファイル
+	`
+CREATE TABLE github_sync (
+	id          INTEGER PRIMARY KEY CHECK (id = 1),
+	repo        TEXT NOT NULL,
+	branch      TEXT NOT NULL,
+	dir         TEXT NOT NULL,
+	token       TEXT NOT NULL,
+	media       INTEGER NOT NULL,
+	enabled     INTEGER NOT NULL,
+	last_at     TEXT NOT NULL DEFAULT '',
+	last_error  TEXT NOT NULL DEFAULT '',
+	last_commit TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE github_files (
+	path TEXT PRIMARY KEY,
+	hash TEXT NOT NULL
+);
+`,
 }
 
 // Open はデータベースを開き、未適用のスキーマ変更を適用する
