@@ -7,8 +7,25 @@ Klados は自宅サーバーでも気軽に動かせる CMS です。
 同じバイナリが、プロファイルの切り替えで Wiki にも情報公開サイトにもなります。
 
 > [!NOTE]
-> 開発を始めたばかりです。いま動くのは旧 Klados からの移行コマンドだけです。
+> 開発中です。Wiki として表示・編集・履歴・検索・メディアは動きます。ブロックエディタ（ブロックモード）とパスキーはまだです。
 > 旧版（Next.js + Gin + PostgreSQL）は [Klados-legacy](https://github.com/albardoo02/Klados-legacy) にアーカイブしてあります。
+
+## 動かす
+
+```bash
+go install github.com/albardoo02/klados/cmd/klados@latest
+
+# 最初の管理者を作る（パスワードを 2 回聞かれます）
+klados user add -role admin -data ./data あなたの名前
+
+# 起動（データはすべて ./data に入ります）
+klados serve -data ./data -addr :8080 -title "アジ鯖Wiki"
+```
+
+- バックアップは `./data` ディレクトリのコピーだけで済みます（`klados.db` と `media/`）。
+- HTTPS のリバースプロキシ（Caddy など）の後ろで公開するときは `-secure-cookie` を付けてください。
+- 編集者は `klados user add -role editor 名前` で追加します。誰でも読めて、ログインした人だけが編集できます。
+- 左側のメニューは `Klados:Sidebar` というページを作ると表示されます。トップページは `index` です。
 
 ## 方針
 
@@ -16,7 +33,7 @@ Klados は自宅サーバーでも気軽に動かせる CMS です。
 - **Markdown が正本**：保存形式は Markdown。ブロックエディタも Markdown を読み書きする
 - **構文は増やさない**：GFM + frontmatter + 汎用ディレクティブ + `[[wikilink]]` + `==mark==` で固定し、
   新しいブロックはディレクティブ名の追加だけで実現する（[docs/syntax.md](docs/syntax.md)）
-- **公開ページは素の HTML**：保存時に描画してキャッシュする。SPA にするのは管理画面だけ
+- **公開ページは素の HTML**：保存時に描画してキャッシュする。JavaScript は編集画面のプレビューだけ
 - **範囲は [SCOPE.md](SCOPE.md) で決める**
 
 ## 旧 Klados からの移行
@@ -35,6 +52,11 @@ klados import legacy -media site-media-export.zip -out ./import site-export.zip
 
 出力は `content/<slug>.md` と `media/<name>` です。
 変換できなかった箇所は「ファイル:行 [コード] 内容」の形で表示されます（`-json` で機械向けの出力）。
+中身を確認したら、Wiki に取り込みます。
+
+```bash
+klados load -data ./data ./import
+```
 
 | 旧記法 | 新しい記法 |
 |---|---|
