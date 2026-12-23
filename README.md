@@ -35,6 +35,7 @@ klados serve -data ./data -addr :8080 -title "私の Wiki"
   `date` を未来にすると予約公開になります。RSS を使うときは `-base-url https://…` も指定してください。
 - 外部のサイトから直接表示している画像は、メディア画面の「外部の画像」か `klados media fetch サイト名` で、自分の Wiki に取り込めます。
   保存してよい画像かは、相手のサイトの規約を確認してください。
+- 新しい版に入れ替えてデータベースの形式が変わるときは、直前の控えを `data/klados.db.before-数字` に残します。前の版に戻すときに使います。
 - 権限の変更は `klados user role -role admin 名前`、削除は `klados user remove 名前` です。
 - 時刻はサーバーのタイムゾーンで表示します。変えるときは環境変数 `TZ=Asia/Tokyo` などを指定してください。
 - 左側のメニューは `Klados:Sidebar` というページを作ると表示されます。見出しが区切り、入れ子の箇条書きが開閉できる項目になります。トップページは `index` です。

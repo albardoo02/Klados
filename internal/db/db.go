@@ -142,20 +142,26 @@ func Open(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
-	if err := migrate(db); err != nil {
+	if err := migrate(db, path); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return db, nil
 }
 
-func migrate(db *sql.DB) error {
+func migrate(db *sql.DB, path string) error {
 	var version int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
 	if version > len(migrations) {
 		return fmt.Errorf("データベースのバージョン %d はこの Klados より新しいです", version)
+	}
+	if version > 0 && version < len(migrations) {
+		// 変更すると古い Klados では開けなくなるので、戻せるように控えを残す
+		if err := keepCopy(path, version); err != nil {
+			return fmt.Errorf("更新する前の控えを作れません: %w", err)
+		}
 	}
 	for i := version; i < len(migrations); i++ {
 		tx, err := db.Begin()

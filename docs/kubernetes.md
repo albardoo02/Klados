@@ -31,6 +31,11 @@ docker build -t registry.example.com/klados:1 . && docker push registry.example.
 (cd deploy/k8s && kustomize edit set image ghcr.io/albardoo02/klados=registry.example.com/klados:1)
 ```
 
+## 再起動したら最新版にする
+
+`deployment.yaml` と `backup.yaml` のコンテナに `imagePullPolicy: Always` を足し、イメージのタグを `latest` にします。
+`latest` はリリース（`v` で始まるタグ）のときだけ更新されます。レジストリに接続できない間は、Pod が起動できなくなります。
+
 ## 公開する
 
 `deployment.yaml` の `-secure-cookie`、`-base-url`、`-trusted-proxies` の行のコメントを外します。
