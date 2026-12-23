@@ -61,7 +61,16 @@ spec:
       secretName: klados-tls
 ```
 
-## 既存のデータを移す・バックアップする
+## 毎日バックアップする
+
+`deploy/k8s/backup.yaml` を `kustomization.yaml` の `resources` に加えると、動かしたまま毎日バックアップします。
+保存先のボリュームは NFS でも構いません。すぐに 1 回取るには次のようにします。
+
+```shell
+kubectl create job -n klados --from=cronjob/klados-backup backup-now
+```
+
+## 既存のデータを移す・取り出す
 
 イメージにはシェルも `tar` も無いので、Klados を止めてから、同じボリュームを付けた一時的な Pod を使います。
 動いている間に `klados.db` だけをコピーすると、壊れたコピーになることがあります。

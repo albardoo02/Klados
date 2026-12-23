@@ -4,6 +4,7 @@ resources:
   - pvc.yaml
   - deployment.yaml
   - service.yaml
+  # - backup.yaml # 毎日のバックアップ
 images:
   - name: ghcr.io/albardoo02/klados
-    newTag: v0.1.0
+    newTag: v0.1.1

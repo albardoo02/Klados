@@ -47,6 +47,8 @@ const usage = `使い方:
       外部のサイトから直接表示している画像を、サイトごとに数える
   klados media fetch [-data ./data] <サイト>...
       そのサイトの画像をメディアに保存し、ページの画像を差し替える
+  klados backup [-data ./data] [-keep 14] <dir>
+      動かしたまま、データベースの写しとメディアを <dir> に保存する
   klados version
 `
 
@@ -82,6 +84,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return media(args[1], args[2:], stdout, stderr)
+	case "backup":
+		return backup(args[1:], stdout, stderr)
 	case "load":
 		return load(args[1:], stdout, stderr)
 	case "import":

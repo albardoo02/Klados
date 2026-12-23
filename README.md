@@ -22,7 +22,8 @@ klados user add -role admin -data ./data あなたの名前
 klados serve -data ./data -addr :8080 -title "私の Wiki"
 ```
 
-- バックアップは `./data` ディレクトリのコピーだけで済みます（`klados.db` と `media/`）。
+- バックアップは `klados backup 保存先` で、動かしたまま取れます。戻すときは、止めてから `klados-日時.db` を `data/klados.db` に、`media/` を `data/media/` に置きます
+  （`klados.db-wal` と `klados.db-shm` が残っていれば消します）。
 - HTTPS のリバースプロキシ（Caddy など）の後ろで公開するときは `-secure-cookie` と `-trusted-proxies プロキシのIP`（同じマシンなら `127.0.0.1`）を付けてください。
   後者が無いと、全員が同じ IP に見えて、ログイン回数の制限が全員分まとめて数えられます。
 - コンテナでも動きます。Kubernetes での動かし方は [docs/kubernetes.md](docs/kubernetes.md) にあります（Pod は 1 つだけ）。

@@ -34,6 +34,7 @@ jobs:
       - name: 入れる
         run: |
           cp -r deploy/k8s /tmp/k8s && cd /tmp/k8s
+          kustomize edit add resource backup.yaml
           kustomize edit set image ghcr.io/albardoo02/klados=klados:ci
           kubectl apply -k .
           kubectl rollout status deploy/klados --timeout=180s
@@ -51,6 +52,12 @@ jobs:
           forward
           curl -fs localhost:18080/wiki/index | grep 'こんにちは k8s'
           kubectl logs deploy/klados
+      - name: 動かしたままバックアップする
+        run: |
+          set -eux
+          kubectl create job --from=cronjob/klados-backup backup-now
+          kubectl wait --for=condition=Complete job/backup-now --timeout=120s
+          kubectl logs job/backup-now | grep 'を作り'
       - name: 手引きどおりにバックアップして、空にしたボリュームへ戻す
         run: |
           set -eux

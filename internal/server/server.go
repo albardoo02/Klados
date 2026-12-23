@@ -111,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 		http.Redirect(w, r, wiki.URL(FrontPage), http.StatusFound)
 	})
 	mux.HandleFunc("GET /wiki/{slug...}", s.view)
+	mux.HandleFunc("GET /{slug...}", s.shortURL)
 	mux.HandleFunc("GET /edit/{slug...}", s.editor(s.editForm))
 	mux.HandleFunc("POST /edit/{slug...}", s.editor(s.editSave))
 	mux.HandleFunc("POST /preview", s.editor(s.preview))

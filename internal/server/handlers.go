@@ -81,6 +81,24 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, status, "view", title, d)
 }
 
+// shortURL は /ページ名 を /wiki/ページ名 へ転送する。ほかの Wiki から移ってきたときに、貼られているリンクを切らさないため
+func (s *Server) shortURL(w http.ResponseWriter, r *http.Request) {
+	slug, err := wiki.NormalizeSlug(r.PathValue("slug"))
+	if err != nil {
+		s.fail(w, r, wiki.ErrNotFound)
+		return
+	}
+	page, err := s.svc.Page(r.Context(), slug)
+	if err == nil && !page.Public() && userFrom(r) == nil {
+		err = wiki.ErrNotFound
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, wiki.URL(slug), http.StatusFound)
+}
+
 // ---- 編集 ----
 
 type editData struct {

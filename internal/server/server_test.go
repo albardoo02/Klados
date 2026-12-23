@@ -529,3 +529,27 @@ func TestHealthz(t *testing.T) {
 		t.Errorf("healthz = %q", body)
 	}
 }
+
+func TestShortURL(t *testing.T) {
+	_, anon, svc := newTestServer(t)
+	for slug, src := range map[string]string{"life-town": "x\n", "技/炎 上": "x\n", "secret": "---\ndraft: true\n---\n"} {
+		if _, err := svc.Save(context.Background(), wiki.SaveInput{Slug: slug, Source: src, UserName: "t"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]string{
+		"/life-town": "/wiki/life-town", "/" + url.PathEscape("技") + "/" + url.PathEscape("炎 上"): wiki.URL("技/炎 上"),
+		"/secret": "", "/nothing": "", "/robots.txt": "", "/a%23b": "",
+	} {
+		res, _ := anon.get(path)
+		if want == "" {
+			expect(t, res, http.StatusNotFound)
+		} else if expect(t, res, http.StatusFound); res.Header.Get("Location") != want {
+			t.Errorf("%s -> %s", path, res.Header.Get("Location"))
+		}
+	}
+	res, _ := anon.get("//evil.example/x")
+	if loc := res.Header.Get("Location"); strings.HasPrefix(loc, "//") {
+		t.Errorf("open redirect: %s", loc)
+	}
+}
