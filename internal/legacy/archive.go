@@ -40,6 +40,8 @@ type Report struct {
 	Pages    []PageReport `json:"pages"`
 	Media    []string     `json:"media"`
 	Warnings []string     `json:"warnings,omitempty"`
+	// Notes は確認のいらない、自動で直したことの記録
+	Notes []string `json:"notes,omitempty"`
 }
 
 // IssueCount は全ページの Issue 数を返す
@@ -137,7 +139,7 @@ func Import(opt Options) (*Report, error) {
 		doc          Document
 	}
 	var items []*item
-	used := map[string]string{}
+	used := map[string]*item{}
 	github, noCategories := 0, 0
 	for _, f := range zr.File {
 		if !isMarkdown(f) {
@@ -167,10 +169,13 @@ func Import(opt Options) (*Report, error) {
 			outSlug = slug
 		}
 		if prev, dup := used[outSlug]; dup {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("%s: slug %q が %s と重なるので読み飛ばしました", f.Name, outSlug, prev))
+			if prev.doc.Body == doc.Body && prev.doc.Meta.Title == doc.Meta.Title {
+				report.Notes = append(report.Notes, fmt.Sprintf("%s: 同じ名前・同じ内容のページが重複していたので 1 つにまとめました", f.Name))
+			} else {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("%s: slug %q が %s と重なり、内容も違います。後のほうを読み飛ばしました", f.Name, outSlug, prev.source))
+			}
 			continue
 		}
-		used[outSlug] = f.Name
 		if extra != nil {
 			cats, ok := extra[categoryKey(slug)]
 			if !ok {
@@ -178,7 +183,28 @@ func Import(opt Options) (*Report, error) {
 			}
 			doc.Meta.Categories = mergeCategories(cats, doc.Meta.Categories)
 		}
-		items = append(items, &item{source: f.Name, slug: outSlug, doc: doc})
+		used[outSlug] = &item{source: f.Name, slug: outSlug, doc: doc}
+		items = append(items, used[outSlug])
+	}
+
+	slugs, titles := map[string]bool{}, map[string]string{}
+	for _, it := range items {
+		slugs[linkKey(it.slug)] = true
+		title := linkKey(it.doc.Meta.Title)
+		if _, dup := titles[title]; dup {
+			titles[title] = ""
+		} else {
+			titles[title] = it.slug
+		}
+	}
+	fixed := 0
+	for _, it := range items {
+		var n int
+		it.doc.Body, n = linkByTitle(linkPlainPages(it.doc.Body, slugs, titles), slugs, titles)
+		fixed += n
+	}
+	if fixed > 0 {
+		report.Notes = append(report.Notes, fmt.Sprintf("ページの題で書かれたリンク %d 件を、そのページへのリンクに直しました", fixed))
 	}
 
 	// 旧 Klados は home や readme もトップページとして扱っていた。index に移し、元の名前には転送を残す

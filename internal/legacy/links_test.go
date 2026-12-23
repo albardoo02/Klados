@@ -78,3 +78,48 @@ func TestImportWarnsAboutGitHubFormat(t *testing.T) {
 		t.Errorf("warnings = %v", rep.Warnings)
 	}
 }
+
+func TestImportLinksByTitleAndMediaID(t *testing.T) {
+	dir := t.TempDir()
+	page := func(slug, title, body string) string {
+		return "---\ntitle: \"" + title + "\"\nslug: \"" + slug + "\"\nstatus: \"published\"\n---\n\n" + body
+	}
+	pages := writeZip(t, dir, "raw.zip", map[string]string{
+		"links.md":     page("links", "リンク", "[[町について(Life)]] [[町について(Life)#税|税金]] [[同名]] [[life-town]] [[無い]] `[[町について(Life)]]`\n\n| a | b |\n|---|---|\n| [[町について(Life)]] | [[File:media:id-1|thumb]] |\n"),
+		"life-town.md": page("life-town", "町について(Life)", "x"),
+		"s1.md":        page("s1", "同名", "x"),
+		"s2.md":        page("s2", "同名", "x"),
+	})
+	media := writeZip(t, dir, "media.zip", map[string]string{"manifest.json": `[{"id":"id-1","filename":"a.png"}]`, "a.png": "PNG"})
+	out := filepath.Join(dir, "out")
+	rep, err := Import(Options{PagesZip: pages, MediaZip: media, OutDir: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Notes) != 1 || rep.IssueCount() != 0 {
+		t.Errorf("notes = %v, pages = %+v", rep.Notes, rep.Pages)
+	}
+	b, _ := os.ReadFile(filepath.Join(out, "content", "links.md"))
+	want := "[[life-town|町について(Life)]] [[life-town#税|税金]] [[同名]] [[life-town]] [[無い]] `[[町について(Life)]]`\n\n| a | b |\n|---|---|\n| [[life-town\\|町について(Life)]] | :image[]{src=\"media/a.png\" frame=\"thumb\"} |\n"
+	if !strings.HasSuffix(string(b), want) {
+		t.Errorf("got\n%s\nwant\n%s", b, want)
+	}
+}
+
+func TestLinkPlainPages(t *testing.T) {
+	slugs := map[string]bool{"life-town": true, "a b": true}
+	titles := map[string]string{"町": "life-town"}
+	in := "[町](life-town) [税](/life-town#%E7%A8%8E) [**太字**](life-town) [空白](a%20b) [題](町) [無い](nope) [経路](/dash) [図](media/a.png) ![x](life-town) [外](https://e.com/life-town) `[a](life-town)`"
+	want := "[[life-town|町]] [[life-town#税|税]] [**太字**](/wiki/life-town) [[a b|空白]] [[life-town|題]] [[nope|無い]] [経路](/dash) [図](media/a.png) ![x](life-town) [外](https://e.com/life-town) `[a](life-town)`"
+	if got := linkPlainPages(in, slugs, titles); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestMarkdownImageOptions(t *testing.T) {
+	in := "![frameless|右|300x200ピクセル|説明](media:id)\n\n![120px](media:id) ![図](media:id) ![1200px-接続](media:id)\n"
+	want := "::image[説明]{src=\"media/id\" align=\"right\" width=\"300\" height=\"200\" frame=\"frameless\"}\n\n:image[]{src=\"media/id\" width=\"120\"} ![図](media/id) ![1200px-接続](media/id)\n"
+	if got := ConvertBody(in, nil).Body; got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}

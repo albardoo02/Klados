@@ -122,3 +122,67 @@ func outsideCode(body string, fn func(string) string, onCode ...func(string)) st
 	b.WriteString(fn(body[last:]))
 	return b.String()
 }
+
+var wikiTargetRe = regexp.MustCompile(`\[\[([^\[\]\n|#\\]+)(#[^\[\]\n|\\]*)?(\\?\|[^\[\]\n]*)?\]\]`)
+
+// [表示名](ページ名) や [表示名](/ページ名) という、ページへの普通のリンク
+var pageLinkRe = regexp.MustCompile(`(!?)\[([^\[\]\n]+)\]\((?:\./|/)?([^()\s#:?]+)(#[^()\s]*)?\)`)
+
+// linkPlainPages はあるページへの普通のリンクを Wiki リンクにする。被リンクに数え、階層のあるページからも切れないようにするため。
+// titles は linkByTitle と同じ。無いページへのリンクも、拡張子の無い名前なら Wiki リンクにする（まだ無いページとして見えるように）。
+func linkPlainPages(body string, slugs map[string]bool, titles map[string]string) string {
+	return escapeTablePipes(outsideCode(body, func(text string) string {
+		return replaceAll(pageLinkRe, text, func(sub []string, _ int) string {
+			target, err := url.PathUnescape(sub[3])
+			if err != nil || sub[1] != "" {
+				return sub[0]
+			}
+			key := linkKey(target)
+			if !slugs[key] {
+				if slug := titles[key]; slug != "" {
+					key = slug
+				} else if strings.ContainsAny(target, ".[]|") || strings.HasPrefix(target, "media/") || strings.Contains(sub[0], "](/") {
+					return sub[0] // ファイルやほかの経路かもしれないので触らない
+				}
+			}
+			frag, err := url.PathUnescape(sub[4])
+			// Wiki リンクの表示名は文字だけなので、装飾のある表示名は普通のリンクのまま行き先を直す
+			if err != nil || strings.ContainsAny(sub[2], "|*`<\\~=") || strings.ContainsAny(frag, "[]|") {
+				return "[" + sub[2] + "](/wiki/" + encodeURLPath(strings.ReplaceAll(key, " ", "_")) + sub[4] + ")"
+			}
+			if sub[2] == key && frag == "" {
+				return "[[" + key + "]]"
+			}
+			return "[[" + key + frag + "|" + sub[2] + "]]"
+		})
+	}))
+}
+
+func linkKey(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "_", " ")), " ")
+}
+
+// linkByTitle はページ名ではなく題で書かれたリンクを、その題のページへのリンクに直す。
+// titles は題からページ名への対応で、同じ題のページが複数あるものは空にしておく。
+func linkByTitle(body string, slugs map[string]bool, titles map[string]string) (string, int) {
+	n := 0
+	out := outsideCode(body, func(text string) string {
+		return replaceAll(wikiTargetRe, text, func(sub []string, _ int) string {
+			key := linkKey(sub[1])
+			slug := titles[key]
+			if slugs[key] || slug == "" {
+				return sub[0]
+			}
+			n++
+			label := sub[3]
+			if label == "" {
+				label = "|" + strings.TrimSpace(sub[1]) + sub[2]
+			}
+			return "[[" + slug + sub[2] + label + "]]"
+		})
+	})
+	if n > 0 {
+		out = escapeTablePipes(out)
+	}
+	return out, n
+}

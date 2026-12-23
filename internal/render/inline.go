@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"html/template"
 	"regexp"
 
 	"github.com/albardoo02/klados/internal/markup"
@@ -35,6 +36,9 @@ type TextDirective struct {
 	Label string
 	Attrs markup.Attrs
 	Raw   string
+	// 定義の Markup が true のとき、描画の前に入れる
+	HTML  template.HTML
+	Plain string
 }
 
 // Alert は GitHub 式の注意書き（> [!NOTE]）
@@ -113,7 +117,7 @@ func (markParser) Trigger() []byte { return []byte{'='} }
 func (markParser) Parse(_ ast.Node, block text.Reader, pc parser.Context) ast.Node {
 	before := block.PrecendingCharacter()
 	line, segment := block.PeekLine()
-	d := parser.ScanDelimiter(line, before, 2, markDelimiter{})
+	d := scanDelimiter(line, before, 2, markDelimiter{})
 	if d == nil || d.OriginalLength != 2 || before == '=' {
 		return nil
 	}
@@ -247,6 +251,7 @@ func (ir inlineRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) 
 	reg.Register(KindMark, ir.mark)
 	reg.Register(KindTextDirective, ir.textDirective)
 	reg.Register(KindAlert, ir.alert)
+	reg.Register(ast.KindRawHTML, ir.rawHTML)
 }
 
 func (ir inlineRenderer) wikiLink(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -308,6 +313,7 @@ func (e extension) Extend(m goldmark.Markdown) {
 	m.Parser().AddOptions(
 		parser.WithInlineParsers(
 			util.Prioritized(wikiLinkParser{}, 199),
+			util.Prioritized(emphasisParser{}, 499), // 標準の強調（500）より先
 			util.Prioritized(markParser{}, 500),
 			util.Prioritized(textDirectiveParser{}, 500),
 		),

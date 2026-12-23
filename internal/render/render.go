@@ -117,18 +117,9 @@ func (st *state) prepare(nodes []markup.Node) {
 			src := []byte(t.Source)
 			ctx := parser.NewContext(parser.WithIDs(st.ids))
 			root := st.r.md.Parser().Parse(text.NewReader(src), parser.WithContext(ctx))
+			st.resolveNodes(root, 0)
 			_ = ast.Walk(root, func(an ast.Node, entering bool) (ast.WalkStatus, error) {
-				if !entering {
-					return ast.WalkContinue, nil
-				}
-				switch v := an.(type) {
-				case *WikiLink:
-					st.resolve(v)
-				case *ast.Image:
-					v.Destination = st.r.mediaDest(v.Destination)
-				case *ast.Link:
-					v.Destination = st.r.mediaDest(v.Destination)
-				case *ast.Heading:
+				if v, ok := an.(*ast.Heading); ok && entering {
 					id, _ := v.AttributeString("id")
 					idStr, _ := id.([]byte)
 					st.headings = append(st.headings, Heading{Level: v.Level, ID: string(idStr), Text: plainText(v, src)})
@@ -140,6 +131,28 @@ func (st *state) prepare(nodes []markup.Node) {
 			st.prepare(t.Children)
 		}
 	}
+}
+
+// resolveNodes はリンク先と、文中のブロックのラベルを描画の前に決める
+func (st *state) resolveNodes(root ast.Node, depth int) {
+	_ = ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch v := n.(type) {
+		case *WikiLink:
+			st.resolve(v)
+		case *ast.Image:
+			v.Destination = st.r.mediaDest(v.Destination)
+		case *ast.Link:
+			v.Destination = st.r.mediaDest(v.Destination)
+		case *TextDirective:
+			if b, ok := st.r.inline[v.Name]; ok && b.Markup {
+				v.HTML, v.Plain = st.renderLabel(v.Label, depth)
+			}
+		}
+		return ast.WalkContinue, nil
+	})
 }
 
 func (st *state) resolve(l *WikiLink) {
@@ -225,7 +238,11 @@ func (r *Renderer) renderInline(n *TextDirective) (string, bool) {
 	if len(errs) > 0 {
 		return "", false
 	}
-	html, err := blk.Render(n.Label, vals, r)
+	label := n.Label
+	if blk.Markup {
+		label = string(n.HTML)
+	}
+	html, err := blk.Render(label, vals, r)
 	if err != nil {
 		return "", false
 	}
@@ -272,7 +289,11 @@ func plainText(n ast.Node, src []byte) string {
 		case *WikiLink:
 			b.WriteString(t.Label)
 		case *TextDirective:
-			b.WriteString(t.Label)
+			if t.Plain != "" {
+				b.WriteString(t.Plain)
+			} else {
+				b.WriteString(t.Label)
+			}
 		}
 		return ast.WalkContinue, nil
 	})

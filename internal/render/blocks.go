@@ -56,8 +56,11 @@ type Block struct {
 
 // InlineBlock はテキストディレクティブ（:name[…]{…}）の定義
 type InlineBlock struct {
-	Name   string
-	Attrs  Schema
+	Name  string
+	Attrs Schema
+	// Markup が true なら、ラベルを Markdown として描画した安全な HTML を Render の label に渡す。
+	// false なら書かれた文字のまま渡すので、Render でエスケープすること
+	Markup bool
 	Render func(label string, v Values, r *Renderer) (template.HTML, error)
 }
 
@@ -402,7 +405,8 @@ func registerBuiltins(r *Renderer) {
 	})
 
 	r.RegisterInline(&InlineBlock{
-		Name: "span",
+		Name:   "span",
+		Markup: true,
 		Attrs: Schema{
 			{Name: "color", Kind: Color},
 			{Name: "bg", Kind: Color},
@@ -423,7 +427,7 @@ func registerBuiltins(r *Renderer) {
 				classes = append(classes, "k-underline")
 			}
 			return execTemplate(block("span"), map[string]any{
-				"Class": strings.Join(classes, " "), "Style": strings.Join(styles, ";"), "Text": label,
+				"Class": strings.Join(classes, " "), "Style": strings.Join(styles, ";"), "Text": template.HTML(label),
 			})
 		},
 	})

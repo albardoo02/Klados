@@ -151,9 +151,9 @@ func TestSanitizesRawHTML(t *testing.T) {
 	contains(t, html, "<details><summary>s</summary>ok</details>", `<input checked="" disabled="" type="checkbox"`)
 }
 
-func TestTextDirectiveLabelIsEscaped(t *testing.T) {
-	res := render(t, `:span[<b>x</b>]{color="red"}`+"\n")
-	contains(t, string(res.HTML), `<span class="k-c-red">&lt;b&gt;x&lt;/b&gt;</span>`)
+func TestTextDirectiveLabelIsSanitized(t *testing.T) {
+	res := render(t, `:span[<b onclick=alert(1)>x</b><script>y</script>]{color="red"}`+"\n")
+	contains(t, string(res.HTML), `<span class="k-c-red"><b>x</b></span>`)
 }
 
 func TestMarkdownMediaPaths(t *testing.T) {
@@ -166,5 +166,33 @@ func TestWikiLinkInTable(t *testing.T) {
 	got := string(New(Options{}).RenderWith(doc, nil).HTML)
 	if !strings.Contains(got, `href="/wiki/X">ラベル</a></td>`) {
 		t.Errorf("escaped pipe in a table:\n%s", got)
+	}
+}
+
+func TestJapaneseTextRendering(t *testing.T) {
+	for in, want := range map[string]string{
+		"ルールにおける**「迷惑」**とみなす":                                                 "ルールにおける<strong>「迷惑」</strong>とみなす",
+		"スポーンは**/spawn**と打つ":                                                  "スポーンは<strong>/spawn</strong>と打つ",
+		"**「A」**なのか**「B」**なのか":                                                "<strong>「A」</strong>なのか<strong>「B」</strong>なのか",
+		"これは==「重要」==です":                                                       "これは<mark>「重要」</mark>です",
+		"foo**(bar)**baz":                                                     "foo**(bar)**baz", // 英文は CommonMark のまま
+		"/msg <player> [件名]":                                                  "/msg &lt;player&gt; [件名]",
+		"a<script>x</script>b<br>":                                            "ab<br>",
+		":span[**太字** <img src=x onerror=alert(1)> [[X]]]{color=\"#ef4444\"}": `<span style="color: #ef4444"><strong>太字</strong> <img src="x"> <a class="wikilink" href="/wiki/X">X</a></span>`,
+		":span[# 1 & 2]{underline}":                                           `<span class="k-underline"># 1 &amp; 2</span>`,
+	} {
+		doc, _ := markup.Parse(in + "\n")
+		got := strings.TrimSpace(string(New(Options{}).RenderWith(doc, nil).HTML))
+		if got != "<p>"+want+"</p>" {
+			t.Errorf("%s\n got  %s\n want <p>%s</p>", in, got, want)
+		}
+	}
+}
+
+func TestHeadingTextWithSpan(t *testing.T) {
+	doc, _ := markup.Parse("## 「:span[**a.net**]{color=\"red\"}」を入力\n")
+	res := New(Options{}).RenderWith(doc, nil)
+	if len(res.Headings) != 1 || res.Headings[0].Text != "「a.net」を入力" {
+		t.Errorf("headings = %+v", res.Headings)
 	}
 }

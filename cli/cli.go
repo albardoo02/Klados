@@ -326,6 +326,9 @@ func importLegacy(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "  %s:%d [%s] %s: %s\n", p.Source, is.Line, is.Code, is.Message, is.Snippet)
 		}
 	}
+	for _, n := range report.Notes {
+		fmt.Fprintln(stdout, "情報:", n)
+	}
 	for _, w := range report.Warnings {
 		fmt.Fprintln(stdout, "警告:", w)
 	}

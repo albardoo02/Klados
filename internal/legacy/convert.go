@@ -44,7 +44,9 @@ var (
 	attrBgRe     = regexp.MustCompile(`(?i)(?:^|[\s;])bg(?:-color)?\s*:\s*([^;\}]+)`)
 	attrUnderRe  = regexp.MustCompile(`(?i)(?:^|[\s;])(?:u|underline)(?:[\s;]|$)`)
 	safeColorRe  = regexp.MustCompile(`^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([0-9,\s.%]+\)|hsla?\([0-9,\s.%]+\))$`)
-	sizeRe       = regexp.MustCompile(`^(\d*)(?:x(\d+))?px$`)
+	sizeRe       = regexp.MustCompile(`^(\d*)(?:\s*x\s*(\d+))?\s*px$`)
+	sizeNoPxRe   = regexp.MustCompile(`^(\d+)\s*x\s*(\d+)$`)
+	mdImageRe    = regexp.MustCompile(`!\[([^\[\]\n]+)\]\(([^()\s]+)\)`)
 	calloutRe    = regexp.MustCompile(`(?im)^:::(info|note|tip|warning|important|caution|danger)\b[ \t]*([^\n]*)$`)
 	mathBlockRe  = regexp.MustCompile(`(?m)^[ \t]*\$\$`)
 )
@@ -134,6 +136,17 @@ func (c *converter) segment(text string, startLine int) string {
 	text = replaceAll(fileEmbedRe, text, func(sub []string, off int) string {
 		return c.convertFileEmbed(sub[1], sub[0], text, off, lineAt(text, off))
 	})
+	// 旧 Klados は ![thumb|300px|説明](…) のように、画像の説明にもオプションを書けた
+	text = replaceAll(mdImageRe, text, func(sub []string, off int) string {
+		if !strings.Contains(sub[1], "|") && !isImageOption(sub[1]) {
+			return sub[0]
+		}
+		target, err := url.PathUnescape(sub[2])
+		if err != nil {
+			target = sub[2]
+		}
+		return c.convertFileEmbed(target+"|"+sub[1], sub[0], text, off, lineAt(text, off))
+	})
 	text = replaceAll(wikiLinkRe, text, func(sub []string, _ int) string {
 		return convertWikiLink(sub[1], sub[0])
 	})
@@ -165,6 +178,8 @@ func (c *converter) resolveMedia(target string, line int, snippet string) string
 	if isExternal(target) {
 		return target
 	}
+	// [[File:media:ID]] という書き方もある
+	target = strings.TrimPrefix(strings.TrimPrefix(target, "klados-"), "media:")
 	if c.media != nil {
 		if p, ok := c.media.Resolve(target); ok {
 			return p
@@ -182,11 +197,14 @@ func (c *converter) convertFileEmbed(spec, original, text string, off, line int)
 	var caption, alt, align, width, height, frame, link string
 	for _, p := range parts[1:] {
 		t := strings.TrimSpace(p)
-		l := strings.ToLower(t)
+		l := imageOption(t)
 		switch {
 		case t == "":
 		case l == "thumb" || l == "thumbnail":
 			frame = "thumb"
+		case sizeNoPxRe.MatchString(l):
+			m := sizeNoPxRe.FindStringSubmatch(l)
+			width, height = m[1], m[2]
 		case l == "frame" || l == "frameless" || l == "border":
 			frame = l
 		case l == "left" || l == "right" || l == "center" || l == "none":
@@ -224,6 +242,33 @@ func (c *converter) convertFileEmbed(spec, original, text string, off, line int)
 		return "::" + directive
 	}
 	return ":" + directive
+}
+
+// 旧 Klados が受け付けていた画像オプションの別名
+var imageAliases = map[string]string{
+	"サムネイル": "thumb", "thumbnail": "thumb",
+	"framed": "frame", "enframed": "frame", "フレーム": "frame", "枠": "frame",
+	"フレームなし": "frameless", "枠なし": "frameless", "境界線": "border", "ボーダー": "border",
+	"右": "right", "右寄せ": "right", "左": "left", "左寄せ": "left",
+	"centre": "center", "中央": "center", "中央揃え": "center", "なし": "none", "配置なし": "none",
+}
+
+func imageOption(s string) string {
+	l := strings.Replace(strings.ToLower(strings.TrimSpace(s)), "ピクセル", "px", 1)
+	if a, ok := imageAliases[l]; ok {
+		return a
+	}
+	return l
+}
+
+// isImageOption は説明ではなく、大きさや配置の指定として読める文字列かを返す
+func isImageOption(s string) bool {
+	switch l := imageOption(s); l {
+	case "thumb", "frame", "frameless", "border", "left", "right", "center", "none":
+		return true
+	default:
+		return l != "px" && sizeRe.MatchString(l) || sizeNoPxRe.MatchString(l)
+	}
 }
 
 // standsAlone は text[off:off+n] が行の中で唯一の内容（カテゴリの跡を除く）かを返す

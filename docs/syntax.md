@@ -74,7 +74,7 @@ updated: "2026-02-03T04:05:06Z"
 | `spacer` | リーフ | `size`（sm / md / lg） |
 | `button` | リーフ | `href`（必須）、`style`（primary / secondary）。ラベルは文字 |
 | `embed` | リーフ | `src`（YouTube の URL のみ）。ラベルは題 |
-| `span` | テキスト | `color`、`bg`、`underline`。ラベルは文字（Markdown としては解釈しない） |
+| `span` | テキスト | `color`、`bg`、`underline`。ラベルの中では太字やリンクも使える |
 
 ## リンクとメディア
 
@@ -86,3 +86,8 @@ updated: "2026-02-03T04:05:06Z"
 ## 色
 
 `:span` の `color` と `bg` には、テーマのトークン名（`red` `blue` … `surface` など）か、`#rgb` 形式の値を指定します。
+
+## CommonMark と違うところ
+
+- `**強調**` と `==強調==` は、日本語の文字に接していれば記号の隣でも効きます。CommonMark では「これは`**「重要」**`です」の太字が効きません。
+- `<player>` のような HTML に無いタグは、消さずに文字のまま表示します。
