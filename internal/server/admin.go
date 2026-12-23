@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/albardoo02/klados/internal/wiki"
 )
@@ -12,7 +13,6 @@ import (
 type settingsData struct {
 	wiki.Settings
 	DefaultTitle string
-	Media        []wiki.Media
 	Saved        bool
 	Error        string
 }
@@ -27,12 +27,7 @@ func (s *Server) settingsForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, code int, d settingsData) {
-	items, err := s.svc.MediaList(r.Context(), 1000)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	d.Media, d.DefaultTitle = items, s.opts.SiteTitle
+	d.DefaultTitle = s.opts.SiteTitle
 	s.render(w, r, code, "settings", "サイトの設定", d)
 }
 
@@ -96,6 +91,13 @@ func (s *Server) usersPost(w http.ResponseWriter, r *http.Request) {
 			err = s.svc.SetRole(ctx, name, role)
 		}
 		d.Done = name + " の権限を変えました"
+	case "rules":
+		if s.isSelf(r, name) {
+			err = errSelf
+		} else {
+			err = s.svc.FollowRules(ctx, name)
+		}
+		d.Done = name + " の権限は、次のログインから条件で決まります"
 	case "password":
 		if s.isSelf(r, name) {
 			err = errors.New("自分のパスワードは「アカウント」から変えてください")
@@ -146,8 +148,14 @@ func isUserError(err error) bool {
 
 // ---- 自分のアカウント ----
 
+type accountLink struct {
+	Name, Label string
+	Linked      bool
+}
+
 type accountData struct {
 	HasPassword bool
+	Links       []accountLink
 	Error       string
 	Done        bool
 }
@@ -161,6 +169,14 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, code int,
 	if d.HasPassword, err = s.svc.HasPassword(r.Context(), userFrom(r).ID); err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	linked, err := s.svc.LinkedProviders(r.Context(), userFrom(r).ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	for _, p := range s.providers(r.Context()) {
+		d.Links = append(d.Links, accountLink{Name: p.Name(), Label: strings.TrimSuffix(p.Label(), " でログイン"), Linked: linked[p.Name()]})
 	}
 	s.render(w, r, code, "account", "アカウント", d)
 }

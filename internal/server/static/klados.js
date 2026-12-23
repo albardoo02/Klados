@@ -48,6 +48,85 @@
   });
 })();
 
+// 画像を選ぶ画面。klados.pickImage() は選んだ画像の名前を、やめたら null を返す
+const klados = (() => {
+  const mediaURL = (name) => "/media/" + encodeURIComponent(name);
+
+  async function upload(file) {
+    const body = new FormData();
+    body.append("file", file);
+    // 貼り付けた画像はどれも image.png という名前になるので、日時を付ける
+    if (/^image\.\w+$/.test(file.name)) body.append("name", file.name.replace("image", "image-" + new Date().toISOString().replace(/\D/g, "").slice(0, 17)));
+    const res = await fetch("/special/media", { method: "POST", body, headers: { Accept: "application/json" } });
+    let out = {};
+    try { out = await res.json(); } catch { /* JSON でない応答は下で失敗にする */ }
+    if (!res.ok || !out.name) throw new Error(out.error || "送れませんでした");
+    return out.name;
+  }
+
+  function el(tag, props = {}, ...children) {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...children);
+    return e;
+  }
+
+  function pickImage() {
+    return new Promise((resolve) => {
+      let picked = null;
+      const search = el("input", { type: "search", placeholder: "名前で絞り込む" });
+      const file = el("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", hidden: true });
+      const status = el("p", { className: "picker-status", role: "status", textContent: "読み込んでいます…" });
+      const grid = el("div", { className: "picker-grid" });
+      const box = el("dialog", { className: "picker" }, el("div", { className: "picker-in" },
+        el("div", { className: "picker-bar" }, search,
+          el("button", { type: "button", textContent: "新しい画像を送る", onclick: () => file.click() }),
+          el("button", { type: "button", className: "secondary", textContent: "閉じる", onclick: () => box.close() }), file),
+        status, grid));
+      const choose = (name) => { picked = name; box.close(); };
+      const send = async (f) => {
+        status.textContent = `${f.name} を送っています…`;
+        try { choose(await upload(f)); } catch (err) { status.textContent = `${f.name}: ${err.message}`; }
+      };
+      search.addEventListener("input", () => {
+        const q = search.value.toLowerCase();
+        for (const b of grid.children) b.hidden = !b.title.toLowerCase().includes(q);
+      });
+      search.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
+      file.addEventListener("change", () => { if (file.files[0]) send(file.files[0]); });
+      box.addEventListener("dragover", (e) => e.preventDefault());
+      box.addEventListener("drop", (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) send(e.dataTransfer.files[0]); });
+      box.addEventListener("close", () => { box.remove(); resolve(picked); });
+      document.body.append(box);
+      box.showModal();
+      fetch("/special/media?format=json").then((r) => (r.ok ? r.json() : Promise.reject())).then((names) => {
+        status.textContent = names.length ? "" : "画像はまだありません。「新しい画像を送る」から加えてください。";
+        grid.append(...names.map((name) => el("button", { type: "button", title: name, onclick: () => choose(name) },
+          el("img", { src: mediaURL(name), alt: "", loading: "lazy" }), el("span", { textContent: name }))));
+      }).catch(() => { status.textContent = "一覧を読み込めませんでした"; });
+    });
+  }
+
+  // <label data-pick> の中の入力欄を、見本とボタンに置き換える
+  for (const label of document.querySelectorAll("label[data-pick]")) {
+    const input = label.querySelector("input");
+    const view = el("div", { className: "pick" });
+    const wrap = el("div", { className: label.className });
+    const show = () => {
+      const remove = el("button", { type: "button", className: "secondary", textContent: "外す", onclick: () => { input.value = ""; show(); } });
+      view.replaceChildren(
+        input.value ? el("img", { src: mediaURL(input.value), alt: input.value }) : el("span", { className: "none", textContent: "選んでいません" }),
+        el("button", { type: "button", textContent: "画像を選ぶ", onclick: async () => { const n = await pickImage(); if (n) { input.value = n; show(); } } }),
+        ...(input.value ? [remove] : []));
+    };
+    input.hidden = true;
+    // label のままだと、文字を押しただけでボタンが反応する
+    wrap.append(...label.childNodes, view);
+    label.replaceWith(wrap);
+    show();
+  }
+  return { upload, pickImage };
+})();
+
 // 編集画面: プレビュー、ツールバー、画像の貼り付け、Ctrl+S での保存
 (() => {
   const form = document.querySelector("form.editor");
@@ -96,9 +175,13 @@
 
   // ---- ツールバー ----
   const status = form.querySelector(".toolbar-status");
-  const picker = form.querySelector(".toolbar input[type=file]");
 
   // execCommand は古い方法だが、Ctrl+Z で元に戻せる挿入はほかに無い
+  // 先頭の設定（--- で囲んだ部分）の中では書式を使えないので、本文の先頭へ移す
+  function leaveFrontmatter() {
+    const head = /^---\n[\s\S]*?\n---\n*/.exec(source.value);
+    if (head && source.selectionStart < head[0].length) source.setSelectionRange(head[0].length, head[0].length);
+  }
   function insert(text, from, to) {
     source.focus();
     const start = source.selectionStart;
@@ -113,6 +196,7 @@
   }
   // 行の途中なら改行してから、ブロックを入れる
   function block(text) {
+    leaveFrontmatter();
     const before = source.value.slice(0, source.selectionStart);
     const lead = before === "" || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
     insert(lead + text + "\n");
@@ -128,37 +212,31 @@
     table: () => block("| 見出し | 見出し |\n|---|---|\n| 内容 | 内容 |"),
     note: () => block(`:::note{type="warning"}\n${selected() || "注意書き"}\n:::`),
     details: () => block(`:::details[見出し]\n${selected() || "中身"}\n:::`),
-    image: () => picker.click(),
+    image: async () => { const name = await klados.pickImage(); if (name) insertImage(name); },
   };
-  for (const b of form.querySelectorAll("button[data-insert]")) b.addEventListener("click", () => actions[b.dataset.insert]());
+  for (const b of form.querySelectorAll("button[data-insert]")) b.addEventListener("click", () => { leaveFrontmatter(); actions[b.dataset.insert](); });
   form.querySelector("select[data-insert=color]").addEventListener("change", (e) => {
+    leaveFrontmatter();
     const t = selected() || "文字";
     if (e.target.value) insert(`:span[${label(t)}]{color="${e.target.value}"}`);
     e.target.value = "";
   });
 
   // ---- 画像 ----
+  const insertImage = (name) => block(`::image[]{src="media/${name.replace(/&/g, "&amp;")}"}`);
   async function upload(files) {
     for (const f of files) {
       status.textContent = `${f.name} を送っています…`;
-      const body = new FormData();
-      body.append("file", f);
-      // 貼り付けた画像はどれも image.png という名前になるので、日時を付ける
-      if (/^image\.\w+$/.test(f.name)) body.append("name", f.name.replace("image", "image-" + new Date().toISOString().replace(/\D/g, "").slice(0, 17)));
       try {
-        const res = await fetch(form.dataset.upload, { method: "POST", body, headers: { Accept: "application/json" } });
-        const out = await res.json();
-        if (!res.ok) throw new Error(out.error);
-        block(`::image[]{src="media/${out.name.replace(/&/g, "&amp;")}"}`);
+        insertImage(await klados.upload(f));
         status.textContent = "";
       } catch (err) {
-        status.textContent = `${f.name}: ${err.message || "送れませんでした"}`;
+        status.textContent = `${f.name}: ${err.message}`;
         return;
       }
     }
   }
   const images = (list) => [...list].filter((f) => f.type.startsWith("image/"));
-  picker.addEventListener("change", async () => { await upload(images(picker.files)); picker.value = ""; });
   source.addEventListener("paste", (e) => {
     const files = images(e.clipboardData.files);
     if (files.length && !e.clipboardData.types.includes("text/plain")) { e.preventDefault(); upload(files); }

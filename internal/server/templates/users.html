@@ -1,4 +1,5 @@
 {{define "main"}}{{with .Data}}
+{{template "admin-tabs" "users"}}
 <h1>利用者</h1>
 {{- if .Done}}<p class="notice">{{.Done}}</p>{{end}}
 {{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
@@ -7,7 +8,7 @@
   <tbody>
   {{- range .Users}}
   <tr>
-    <td>{{.Name}}</td>
+    <td>{{.Name}}{{with .Logins}}<br><small>{{.}}</small>{{end}}</td>
     <td>
       {{- if eq .ID $.User.ID}}{{if eq .Role "admin"}}管理者{{else}}編集者{{end}}（自分）
       {{- else}}
@@ -16,6 +17,11 @@
         <select name="role" aria-label="{{.Name}} の権限"><option value="editor"{{if eq .Role "editor"}} selected{{end}}>編集者</option><option value="admin"{{if eq .Role "admin"}} selected{{end}}>管理者</option></select>
         <button type="submit" class="secondary">変える</button>
       </form>
+      {{- if .Logins}}
+      {{- if .Manual}}<br><small>手動で決めた権限です（条件より優先）</small>
+      <form class="inline-form" method="post" action="/special/users"><input type="hidden" name="action" value="rules"><input type="hidden" name="name" value="{{.Name}}"><button type="submit" class="link">条件に従うように戻す</button></form>
+      {{- else}}<br><small>条件で決まった権限です</small>{{end}}
+      {{- end}}
       {{- end}}
     </td>
     <td>{{day .CreatedAt}}</td>

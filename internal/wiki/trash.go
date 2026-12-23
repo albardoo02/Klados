@@ -73,7 +73,11 @@ func (s *Service) Delete(ctx context.Context, slug string, user *User) error {
 	if err := s.rerenderLinkers(ctx, tx, slug); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.notifyDeleted(ctx, DeletedEvent{Page: p, User: user})
+	return nil
 }
 
 // Trash はゴミ箱の中身を新しい順に返す

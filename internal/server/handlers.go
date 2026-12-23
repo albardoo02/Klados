@@ -538,9 +538,21 @@ type mediaData struct {
 }
 
 func (s *Server) mediaList(w http.ResponseWriter, r *http.Request) {
-	items, err := s.svc.MediaList(r.Context(), 500)
+	items, err := s.svc.MediaList(r.Context(), 2000)
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if r.URL.Query().Get("format") == "json" { // 画像を選ぶ画面
+		names := []string{}
+		for _, m := range items {
+			if strings.HasPrefix(m.MIME, "image/") {
+				names = append(names, m.Name)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(names)
 		return
 	}
 	s.render(w, r, http.StatusOK, "media", "メディア", mediaData{Items: items, Uploaded: r.URL.Query().Get("uploaded")})
@@ -658,11 +670,11 @@ func safeNext(next string) string {
 }
 
 func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, "login", "ログイン", loginData{Next: safeNext(r.URL.Query().Get("next")), Providers: s.opts.AuthProviders})
+	s.render(w, r, http.StatusOK, "login", "ログイン", loginData{Next: safeNext(r.URL.Query().Get("next")), Providers: s.providers(r.Context())})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	d := loginData{Next: safeNext(r.PostFormValue("next")), Name: r.PostFormValue("name"), Providers: s.opts.AuthProviders}
+	d := loginData{Next: safeNext(r.PostFormValue("next")), Name: r.PostFormValue("name"), Providers: s.providers(r.Context())}
 	if !s.limiter.allow(s.clientIP(r)) {
 		d.Error = "ログインの試行が多すぎます。しばらく待ってからやり直してください。"
 		s.render(w, r, http.StatusTooManyRequests, "login", "ログイン", d)

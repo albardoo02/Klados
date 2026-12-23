@@ -127,6 +127,44 @@ CREATE TABLE settings (
 	value TEXT NOT NULL
 );
 `,
+	// 外部ログインの設定、権限を決める条件、通知の送り先
+	`
+CREATE TABLE auth_providers (
+	name          TEXT PRIMARY KEY,
+	client_id     TEXT NOT NULL,
+	client_secret TEXT NOT NULL,
+	enabled       INTEGER NOT NULL
+);
+
+CREATE TABLE auth_rules (
+	id       INTEGER PRIMARY KEY,
+	provider TEXT NOT NULL,
+	kind     TEXT NOT NULL,
+	value    TEXT NOT NULL,
+	role     TEXT NOT NULL CHECK (role IN ('admin', 'editor')),
+	note     TEXT NOT NULL,
+	UNIQUE (provider, kind, value)
+);
+
+CREATE TABLE webhooks (
+	id         INTEGER PRIMARY KEY,
+	name       TEXT NOT NULL,
+	url        TEXT NOT NULL,
+	format     TEXT NOT NULL,
+	on_publish INTEGER NOT NULL,
+	on_update  INTEGER NOT NULL,
+	on_delete  INTEGER NOT NULL,
+	enabled    INTEGER NOT NULL,
+	last_at    TEXT NOT NULL DEFAULT '',
+	last_error TEXT NOT NULL DEFAULT ''
+);
+
+-- 1 なら、権限は管理者が決めたもので、ログインしても条件で変えない
+ALTER TABLE users ADD COLUMN role_manual INTEGER NOT NULL DEFAULT 0;
+-- 1 なら、公開予約の時刻が来たときに知らせる
+ALTER TABLE pages ADD COLUMN announce INTEGER NOT NULL DEFAULT 0;
+UPDATE pages SET announce = 1 WHERE draft = 0 AND publish_at > unixepoch();
+`,
 }
 
 // Open はデータベースを開き、未適用のスキーマ変更を適用する

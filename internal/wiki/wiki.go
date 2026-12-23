@@ -48,15 +48,16 @@ type Page struct {
 
 // Service は Wiki の操作の入口
 type Service struct {
-	db       *sql.DB
-	renderer *render.Renderer
-	media    string // メディアを置くディレクトリ
-	now      func() time.Time
-	log      *slog.Logger
-	policies []EditPolicy
-	onSaved  []func(context.Context, SavedEvent)
-	hooks    sync.WaitGroup
-	fetch    *http.Client // 外部の画像の取り込みに使う
+	db        *sql.DB
+	renderer  *render.Renderer
+	media     string // メディアを置くディレクトリ
+	now       func() time.Time
+	log       *slog.Logger
+	policies  []EditPolicy
+	onSaved   []func(context.Context, SavedEvent)
+	onDeleted []func(context.Context, DeletedEvent)
+	hooks     sync.WaitGroup
+	fetch     *http.Client // 外部の画像の取り込みに使う
 }
 
 // New は Service を作る。mediaDir はアップロードされたファイルを置くディレクトリ
@@ -329,6 +330,12 @@ func (s *Service) Save(ctx context.Context, in SaveInput) (*SaveResult, error) {
 	if _, err := tx.ExecContext(ctx, `UPDATE pages SET revision_id = ? WHERE id = ?`, revID, pageID); err != nil {
 		return nil, err
 	}
+	// 予約なら、時刻が来たときに知らせる。時刻が来た直後の編集で、まだ知らせていない印を消さないようにする
+	scheduled := !m.Draft && publish > time.Now().Unix()
+	keep := cur != nil && cur.Public() && !m.Draft && !scheduled
+	if _, err := tx.ExecContext(ctx, `UPDATE pages SET announce = CASE WHEN ? THEN 1 WHEN ? THEN announce ELSE 0 END WHERE id = ?`, scheduled, keep, pageID); err != nil {
+		return nil, err
+	}
 	if err := s.index(ctx, tx, pageID, title, res.HTML, res.Links, m.Categories); err != nil {
 		return nil, err
 	}
@@ -345,7 +352,8 @@ func (s *Service) Save(ctx context.Context, in SaveInput) (*SaveResult, error) {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	s.notifySaved(ctx, SavedEvent{Page: page, User: in.User, Summary: strings.TrimSpace(in.Summary), Created: created})
+	s.notifySaved(ctx, SavedEvent{Page: page, User: in.User, Summary: strings.TrimSpace(in.Summary), Created: created,
+		Published: page.Public() && (cur == nil || !cur.Public())})
 	return &SaveResult{Page: page, Issues: issues, Changed: true}, nil
 }
 

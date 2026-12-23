@@ -1,0 +1,43 @@
+{{define "hook-fields"}}
+  <label>名前 <input type="text" name="name" value="{{.Name}}" required maxlength="50" autocomplete="off" data-1p-ignore placeholder="Discord の更新通知"></label>
+  <label>形式 <select name="format"><option value="discord"{{if eq .Format "discord"}} selected{{end}}>Discord</option><option value="slack"{{if eq .Format "slack"}} selected{{end}}>Slack（互換）</option><option value="json"{{if eq .Format "json"}} selected{{end}}>JSON</option></select></label>
+  <label>Webhook の URL <input type="password" name="url" autocomplete="new-password" data-1p-ignore{{if .ID}} placeholder="{{.Masked}}（変えるときだけ入力）"{{else}} required placeholder="https://discord.com/api/webhooks/…"{{end}}></label>
+  <fieldset><legend>知らせること</legend>
+    <label class="check"><input type="checkbox" name="on_publish" value="1"{{if .OnPublish}} checked{{end}}> 公開</label>
+    <label class="check"><input type="checkbox" name="on_update" value="1"{{if .OnUpdate}} checked{{end}}> 更新</label>
+    <label class="check"><input type="checkbox" name="on_delete" value="1"{{if .OnDelete}} checked{{end}}> 削除</label>
+  </fieldset>
+{{end}}
+{{define "main"}}{{with .Data}}
+{{template "admin-tabs" "webhooks"}}
+<h1>通知</h1>
+{{- if .Done}}<p class="notice">{{.Done}}</p>{{end}}
+{{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<p class="meta">ページが変わったときに、Discord などへ知らせます。下書きと、公開予約の時刻の前のページは知らせません。</p>
+{{- if not .BaseURL}}<p class="notice">起動するときに <code>-base-url https://…</code> を付けると、通知にページへのリンクが入ります。</p>{{end}}
+{{- range .Hooks}}
+<section class="card">
+  <h2>{{.Name}} {{if .Enabled}}<span class="badge on">有効</span>{{else}}<span class="badge">停止中</span>{{end}}</h2>
+  {{- if not .LastAt.IsZero}}<p class="{{if .LastError}}error{{else}}meta{{end}}">最後の送信: {{date .LastAt}}{{if .LastError}} — {{.LastError}}{{else}} — 成功{{end}}</p>{{end}}
+  <form class="form" method="post" action="/special/webhooks">
+    <input type="hidden" name="action" value="save"><input type="hidden" name="id" value="{{.ID}}">
+    {{template "hook-fields" .}}
+    <label class="check"><input type="checkbox" name="enabled" value="1"{{if .Enabled}} checked{{end}}> 通知を送る</label>
+    <button type="submit">保存</button>
+  </form>
+  <div class="card-actions">
+    <form method="post" action="/special/webhooks"><input type="hidden" name="action" value="test"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="secondary">テストを送る</button></form>
+    <form method="post" action="/special/webhooks"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="danger">消す</button></form>
+  </div>
+</section>
+{{- end}}
+<section class="card">
+  <h2>送り先を加える</h2>
+  <form class="form" method="post" action="/special/webhooks">
+    <input type="hidden" name="action" value="save">
+    {{template "hook-fields" newHook}}
+    <button type="submit">加える</button>
+  </form>
+  <p class="meta">Discord では、チャンネルの編集 → 連携サービス → ウェブフック → 新しいウェブフック → 「ウェブフック URL をコピー」。URL を知っている人は誰でも投稿できるので、ほかの人に見せないでください。</p>
+</section>
+{{end}}{{end}}

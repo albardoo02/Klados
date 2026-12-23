@@ -142,15 +142,17 @@ func serve(args []string, stderr io.Writer) int {
 		return 1
 	}
 	defer closeDB()
-	defer svc.Wait()
 	providers, err := setupExtensions(ext.Registered(), svc, log, true)
 	if err != nil {
 		log.Error("起動できません", "err", err)
 		return 1
 	}
-	srv, err := server.New(svc, server.Options{
+	opts := server.Options{
 		SiteTitle: *title, SecureCookie: *secure, Logger: log, BaseURL: *baseURL, AuthProviders: providers, Private: *private, TrustedProxies: proxies,
-	})
+	}
+	notifier := server.StartNotifier(svc, opts)
+	opts.Notifier = notifier
+	srv, err := server.New(svc, opts)
 	if err != nil {
 		log.Error("起動できません", "err", err)
 		return 1
@@ -165,6 +167,30 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// 終わるときは、保存後の処理 → 通知の順に待つ（処理の中で通知を加えるため）
+	defer func() {
+		svc.Wait()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		notifier.Close(ctx)
+	}()
+	due := make(chan struct{})
+	go func() { // 予約の時刻が来たページを知らせる
+		defer close(due)
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := svc.PublishDue(ctx); err != nil && ctx.Err() == nil {
+					log.Error("予約の公開を知らせられません", "err", err)
+				}
+			}
+		}
+	}()
+	defer func() { stop(); <-due }()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.ListenAndServe() }()
 	log.Info("Klados を起動しました", "addr", *addr, "data", *dataDir, "version", version)

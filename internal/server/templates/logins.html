@@ -1,0 +1,52 @@
+{{define "main"}}{{with .Data}}
+{{template "admin-tabs" "logins"}}
+<h1>ログイン方法</h1>
+{{- if .Done}}<p class="notice">{{.Done}}</p>{{end}}
+{{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{- range .Sites}}
+<section class="card">
+  <h2>{{.Label}} {{if .Enabled}}<span class="badge on">有効</span>{{else}}<span class="badge">無効</span>{{end}}</h2>
+  {{- if and .Enabled (eq .Rules 0)}}<p class="error">条件が 1 つも無いので、今は誰もログインできません。下の「権限を与える条件」に加えてください。</p>{{end}}
+  <form class="form" method="post" action="/special/logins">
+    <input type="hidden" name="action" value="provider"><input type="hidden" name="name" value="{{.Name}}">
+    <label><span>リダイレクト URL <small>{{if eq .Name "discord"}}Developer Portal の OAuth2 → Redirects に登録{{else}}OAuth App の Authorization callback URL に登録{{end}}</small></span>
+      <input type="text" readonly value="{{.Callback}}"></label>
+    <label>クライアント ID <input type="text" name="client_id" value="{{.ClientID}}" autocomplete="off" data-1p-ignore></label>
+    <label>クライアントシークレット <input type="password" name="client_secret" autocomplete="new-password" data-1p-ignore placeholder="{{if .HasSecret}}設定済み（変えるときだけ入力）{{end}}"></label>
+    <label class="check"><input type="checkbox" name="enabled" value="1"{{if .Enabled}} checked{{end}}> ログイン画面に出す</label>
+    <button type="submit">保存</button>
+  </form>
+</section>
+{{- end}}
+<section class="card">
+  <h2>権限を与える条件</h2>
+  <p class="meta">どれか 1 つに合えばログインでき、両方の権限に合えば管理者になります。どれにも合わない人は断ります。ログインのたびに判定し直します。</p>
+  {{- if .Rules}}
+  <table class="list">
+    <thead><tr><th>条件</th><th>値</th><th>権限</th><th>覚え書き</th><th></th></tr></thead>
+    <tbody>
+    {{- range .Rules}}
+    <tr><td>{{.Describe}}</td><td><code>{{or .Value "—"}}</code></td><td>{{if eq .Role "admin"}}管理者{{else}}編集者{{end}}</td><td>{{.Note}}</td>
+      <td><form class="inline-form" method="post" action="/special/logins"><input type="hidden" name="action" value="delete-rule"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="secondary">消す</button></form></td></tr>
+    {{- end}}
+    </tbody>
+  </table>
+  {{- else}}<p>条件はまだありません。</p>{{end}}
+  <h3>条件を加える</h3>
+  <form class="form" method="post" action="/special/logins">
+    <input type="hidden" name="action" value="add-rule">
+    <label>条件 <select name="kind">{{range .Kinds}}<option value="{{.Provider}}.{{.Kind}}">{{.Label}} ／ {{.Hint}}</option>{{end}}</select></label>
+    <label>値 <input type="text" name="value" autocomplete="off" placeholder="上の「／」の後ろに書いてある形で"></label>
+    <label>権限 <select name="role"><option value="editor">編集者</option><option value="admin">管理者</option></select></label>
+    <label>覚え書き（任意） <input type="text" name="note" maxlength="100" placeholder="運営ロール など"></label>
+    <button type="submit">加える</button>
+  </form>
+  <details class="help"><summary>値の調べ方</summary>
+    <ul>
+      <li>Discord の ID: 設定 → 詳細設定 → 開発者モードを有効にし、サーバーやロール、人を右クリックして「ID をコピー」。</li>
+      <li>GitHub のユーザー ID: <code>https://api.github.com/users/名前</code> の <code>id</code>。名前は後から変えられるので、番号で指定します。</li>
+      <li>GitHub の組織が OAuth アプリを制限しているときは、組織の設定でこのアプリを承認しないと、メンバーと判定できません。</li>
+    </ul>
+  </details>
+</section>
+{{end}}{{end}}

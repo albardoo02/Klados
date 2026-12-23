@@ -6,7 +6,7 @@
 {{- if .Issues}}
 <ul class="issues">{{range .Issues}}<li>{{.Line}} 行目: {{.Message}}</li>{{end}}</ul>
 {{- end}}
-<form class="editor" method="post" action="{{actionURL "edit" .Slug}}" data-preview="/preview" data-upload="/special/media">
+<form class="editor" method="post" action="{{actionURL "edit" .Slug}}" data-preview="/preview">
   <input type="hidden" name="base_revision" value="{{.BaseRevision}}">
   <div class="toolbar" role="toolbar" aria-label="書式">
     <button type="button" data-insert="heading" title="見出し">見出し</button>
@@ -20,7 +20,6 @@
     <button type="button" data-insert="note" title="注意書き">注意書き</button>
     <button type="button" data-insert="details" title="折りたたみ">折りたたみ</button>
     <button type="button" data-insert="image" title="画像を選ぶ（貼り付けとドロップもできます）">画像</button>
-    <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
     <span class="toolbar-status" role="status"></span>
   </div>
   <div class="editor-panes">

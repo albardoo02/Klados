@@ -41,14 +41,18 @@ type Options struct {
 	Private bool
 	// TrustedProxies は手前にあるリバースプロキシの IP の範囲。ここから来た X-Forwarded-For だけを信じる
 	TrustedProxies []netip.Prefix
+	// Notifier は設定画面からのテスト送信に使う。nil なら通知は動いていない
+	Notifier *Notifier
 }
 
 // Server は Wiki の HTTP ハンドラ
 type Server struct {
-	svc     *wiki.Service
-	opts    Options
-	pages   map[string]*template.Template
-	limiter *limiter
+	svc       *wiki.Service
+	opts      Options
+	pages     map[string]*template.Template
+	limiter   *limiter
+	sites     []oauthSite
+	oauthHTTP *http.Client
 }
 
 const (
@@ -65,7 +69,8 @@ func New(svc *wiki.Service, opts Options) (*Server, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	s := &Server{svc: svc, opts: opts, pages: map[string]*template.Template{}, limiter: newLimiter(10, 10*time.Minute)}
+	s := &Server{svc: svc, opts: opts, pages: map[string]*template.Template{}, limiter: newLimiter(10, 10*time.Minute),
+		sites: builtinSites(), oauthHTTP: &http.Client{Timeout: 10 * time.Second}}
 	funcs := template.FuncMap{
 		"pageURL":   wiki.URL,
 		"actionURL": actionURL,
@@ -98,6 +103,7 @@ func New(svc *wiki.Service, opts Options) (*Server, error) {
 		return pageTabs{User: u, Slug: slug, Active: active, Exists: exists}
 	}
 	funcs["crumbs"] = crumbs
+	funcs["newHook"] = func() wiki.Webhook { return wiki.Webhook{Format: "discord", OnPublish: true, OnUpdate: true} }
 	names, err := fs.Glob(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -162,6 +168,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /special/settings", s.admin(s.settingsSave))
 	mux.HandleFunc("GET /special/users", s.admin(s.users))
 	mux.HandleFunc("POST /special/users", s.admin(s.usersPost))
+	mux.HandleFunc("GET /special/logins", s.admin(s.loginSettings))
+	mux.HandleFunc("POST /special/logins", s.admin(s.loginSettingsPost))
+	mux.HandleFunc("GET /special/webhooks", s.admin(s.webhooks))
+	mux.HandleFunc("POST /special/webhooks", s.admin(s.webhooksPost))
+	mux.HandleFunc("POST /account/unlink", s.editor(s.unlink))
 	mux.HandleFunc("GET /account", s.editor(s.account))
 	mux.HandleFunc("POST /account", s.editor(s.accountPost))
 	mux.HandleFunc("GET /special/media", s.editor(s.mediaList))

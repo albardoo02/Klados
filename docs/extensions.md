@@ -15,6 +15,8 @@
 
 ## 例: 保存されたら Discord に投稿する
 
+Discord や Slack への普通の通知は、本体の「通知」の画面でできます。これは拡張の書き方の例です。
+
 `discord/discord.go`
 
 ```go
@@ -96,6 +98,8 @@ go build -o klados .
 2. 外部サイトから `/auth/<Name>/callback` に戻ると、本体が `state` を照合してから `Callback` を呼びます。
 3. `Callback` は `Identity`（変わらない ID の `Subject` と表示名）を返します。初めての人なら本体が利用者を作ります。
 
+- Discord と GitHub は本体に組み込まれています。同じ `Name` の拡張を入れると、拡張のほうを使います。
+- `Identity.Managed` を true にすると、ログインのたびに権限を `Role` に合わせます。`Role` が空なら断り、ログイン中の端末も切ります。
 - **ログインできた人は編集者になります。** 誰でも編集できると困るときは、`Callback` で error を返して断るか、`AddEditPolicy` で絞ってください。error の文は画面に出るので、秘密の情報を含めないでください。
 - `Subject` には変更できる名前ではなく、数字の ID などを使ってください。
 - リバースプロキシの後ろでは `klados serve -base-url https://wiki.example.com -secure-cookie` のように外から見た URL を指定します。

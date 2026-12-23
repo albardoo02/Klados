@@ -3,6 +3,17 @@
 <p>名前: <strong>{{$.User.Name}}</strong>（{{if $.User.IsAdmin}}管理者{{else}}編集者{{end}}）</p>
 {{- if .Done}}<p class="notice">パスワードを変えました。ほかの端末はログアウトされます。</p>{{end}}
 {{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{- if .Links}}
+<h2>外部アカウントの連携</h2>
+<p class="meta">連携すると、そのアカウントでもここにログインできます。</p>
+<ul class="links-list">
+{{- range .Links}}
+  <li><strong>{{.Label}}</strong>
+    {{- if .Linked}} 連携済み <form class="inline-form" method="post" action="/account/unlink"><input type="hidden" name="provider" value="{{.Name}}"><button type="submit" class="secondary">外す</button></form>
+    {{- else}} <a class="button" href="/auth/{{.Name}}/login?link=1">連携する</a>{{end}}</li>
+{{- end}}
+</ul>
+{{- end}}
 {{- if .HasPassword}}
 <h2>パスワードを変える</h2>
 <form class="form" method="post" action="/account">

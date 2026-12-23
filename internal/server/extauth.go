@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -27,8 +29,8 @@ type AuthProvider interface {
 
 const authCookie = "klados_auth"
 
-func (s *Server) provider(name string) AuthProvider {
-	for _, p := range s.opts.AuthProviders {
+func (s *Server) provider(ctx context.Context, name string) AuthProvider {
+	for _, p := range s.providers(ctx) {
 		if p.Name() == name {
 			return p
 		}
@@ -54,7 +56,7 @@ func (s *Server) callbackURL(r *http.Request, name string) string {
 }
 
 func (s *Server) authStart(w http.ResponseWriter, r *http.Request) {
-	p := s.provider(r.PathValue("provider"))
+	p := s.provider(r.Context(), r.PathValue("provider"))
 	if p == nil {
 		s.fail(w, r, wiki.ErrNotFound)
 		return
@@ -71,22 +73,26 @@ func (s *Server) authStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := base64.RawURLEncoding.EncodeToString([]byte(safeNext(r.URL.Query().Get("next"))))
+	mode := "login"
+	if r.URL.Query().Get("link") == "1" && userFrom(r) != nil {
+		mode = "link" // ログイン中の利用者に、外部アカウントを結び付ける
+	}
 	// 外部サイトからの遷移で戻ってくるので SameSite は Lax にする
 	http.SetCookie(w, &http.Cookie{
-		Name: authCookie, Value: p.Name() + "." + state + "." + next, Path: "/auth/", HttpOnly: true,
+		Name: authCookie, Value: p.Name() + "." + state + "." + next + "." + mode, Path: "/auth/", HttpOnly: true,
 		Secure: s.opts.SecureCookie, SameSite: http.SameSiteLaxMode, MaxAge: 600,
 	})
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
 func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
-	p := s.provider(r.PathValue("provider"))
+	p := s.provider(r.Context(), r.PathValue("provider"))
 	if p == nil {
 		s.fail(w, r, wiki.ErrNotFound)
 		return
 	}
 	refuse := func(code int, msg string) {
-		s.render(w, r, code, "login", "ログイン", loginData{Next: "/", Error: msg, Providers: s.opts.AuthProviders})
+		s.render(w, r, code, "login", "ログイン", loginData{Next: "/", Error: msg, Providers: s.providers(r.Context())})
 	}
 	c, err := r.Cookie(authCookie)
 	http.SetCookie(w, &http.Cookie{Name: authCookie, Value: "", Path: "/auth/", HttpOnly: true, Secure: s.opts.SecureCookie, MaxAge: -1})
@@ -96,7 +102,7 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(c.Value, ".")
 	state := r.URL.Query().Get("state")
-	if len(parts) != 3 || parts[0] != p.Name() || state == "" || subtle.ConstantTimeCompare([]byte(parts[1]), []byte(state)) != 1 {
+	if len(parts) != 4 || parts[0] != p.Name() || state == "" || subtle.ConstantTimeCompare([]byte(parts[1]), []byte(state)) != 1 {
 		refuse(http.StatusBadRequest, "ログインの確認に失敗しました。もう一度やり直してください。")
 		return
 	}
@@ -105,11 +111,35 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	id, err := p.Callback(r, s.callbackURL(r, p.Name()))
 	if err != nil {
 		s.opts.Logger.Warn("外部ログインを拒否しました", "provider", p.Name(), "err", err)
-		refuse(http.StatusForbidden, "ログインできませんでした: "+err.Error())
+		msg := err.Error()
+		if errors.Is(err, errOAuth) {
+			msg = errOAuth.Error()
+		}
+		refuse(http.StatusForbidden, "ログインできませんでした: "+msg)
 		return
 	}
 	id.Provider = p.Name() // 他のプロバイダの利用者になりすませないよう本体が決める
+	if parts[3] == "link" {
+		u := userFrom(r)
+		if u == nil {
+			refuse(http.StatusForbidden, "連携するには、先にログインしてください")
+			return
+		}
+		if err := s.svc.LinkIdentity(r.Context(), u.ID, id); errors.Is(err, wiki.ErrLinked) {
+			s.renderAccount(w, r, http.StatusConflict, accountData{Error: err.Error()})
+		} else if err != nil {
+			s.fail(w, r, err)
+		} else {
+			http.Redirect(w, r, "/account", http.StatusSeeOther)
+		}
+		return
+	}
 	token, _, err := s.svc.LoginExternal(r.Context(), id)
+	if errors.Is(err, wiki.ErrNotAllowed) {
+		s.opts.Logger.Info("条件に合わないので断りました", "provider", p.Name(), "subject", id.Subject)
+		refuse(http.StatusForbidden, err.Error()+"。必要な人は管理者に連絡してください")
+		return
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return

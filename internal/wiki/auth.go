@@ -30,6 +30,10 @@ type User struct {
 	Name      string
 	Role      Role
 	CreatedAt time.Time
+	// Manual は、権限を管理者が決めたとき true。外部ログインの条件では変わらない
+	Manual bool
+	// Logins は連携している外部ログインの名前（Users だけが入れる）
+	Logins string
 }
 
 // IsAdmin は管理者かを返す
@@ -138,12 +142,17 @@ func (s *Service) SetPassword(ctx context.Context, name, password string) error 
 	return err
 }
 
-// SetRole は利用者の権限を変える
+// SetRole は利用者の権限を変える。以後は外部ログインの条件より優先する
 func (s *Service) SetRole(ctx context.Context, name string, role Role) error {
 	if role != RoleAdmin && role != RoleEditor {
 		return ErrBadRole
 	}
-	return s.updateUser(ctx, `UPDATE users SET role = ? WHERE name = ?`, string(role), name)
+	return s.updateUser(ctx, `UPDATE users SET role = ?, role_manual = 1 WHERE name = ?`, string(role), name)
+}
+
+// FollowRules は、次のログインから外部ログインの条件で権限を決めるように戻す
+func (s *Service) FollowRules(ctx context.Context, name string) error {
+	return s.updateUser(ctx, `UPDATE users SET role_manual = 0 WHERE name = ? AND password_hash = ''`, name)
 }
 
 // DeleteUser は利用者を消す。ログインは切れるが、編集の履歴は名前とともに残る。
@@ -165,7 +174,8 @@ func (s *Service) updateUser(ctx context.Context, query string, args ...any) err
 
 // Users は利用者の一覧を返す
 func (s *Service) Users(ctx context.Context) ([]User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, role, created_at FROM users ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, role, created_at, role_manual,
+		COALESCE((SELECT group_concat(provider, ', ') FROM user_identities i WHERE i.user_id = users.id), '') FROM users ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +184,7 @@ func (s *Service) Users(ctx context.Context) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var created string
-		if err := rows.Scan(&u.ID, &u.Name, &u.Role, &created); err != nil {
+		if err := rows.Scan(&u.ID, &u.Name, &u.Role, &created, &u.Manual, &u.Logins); err != nil {
 			return nil, err
 		}
 		u.CreatedAt = parseTime(created)
@@ -238,7 +248,13 @@ type Identity struct {
 	Subject  string // プロバイダの中で変わらない ID
 	Name     string // 利用者名の候補（初めてログインしたときだけ使う）
 	Role     Role   // 初めてログインしたときの権限。空なら editor
+	// Managed が true なら、ログインのたびに Role に合わせる。Role が空なら権限が無いものとして断り、
+	// ログイン中の端末も切る。ただし管理者が権限を決めた人（User.Manual）には適用しない
+	Managed bool
 }
+
+// ErrNotAllowed は外部ログインの人が、どの条件にも合わないとき
+var ErrNotAllowed = errors.New("このアカウントには、このサイトの権限がありません")
 
 // LoginExternal は外部ログインの利用者でセッションを作る。初めてなら利用者を作る
 func (s *Service) LoginExternal(ctx context.Context, id Identity) (string, *User, error) {
@@ -246,10 +262,10 @@ func (s *Service) LoginExternal(ctx context.Context, id Identity) (string, *User
 		return "", nil, errors.New("外部ログインの結果が正しくありません")
 	}
 	role := id.Role
-	if role == "" {
+	if role == "" && !id.Managed {
 		role = RoleEditor
 	}
-	if role != RoleAdmin && role != RoleEditor {
+	if role != RoleAdmin && role != RoleEditor && role != "" {
 		return "", nil, ErrBadRole
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -259,11 +275,29 @@ func (s *Service) LoginExternal(ctx context.Context, id Identity) (string, *User
 	defer tx.Rollback()
 	var u User
 	var created string
-	err = tx.QueryRowContext(ctx, `SELECT u.id, u.name, u.role, u.created_at FROM user_identities i JOIN users u ON u.id = i.user_id
-		WHERE i.provider = ? AND i.subject = ?`, id.Provider, id.Subject).Scan(&u.ID, &u.Name, &u.Role, &created)
+	err = tx.QueryRowContext(ctx, `SELECT u.id, u.name, u.role, u.created_at, u.role_manual FROM user_identities i JOIN users u ON u.id = i.user_id
+		WHERE i.provider = ? AND i.subject = ?`, id.Provider, id.Subject).Scan(&u.ID, &u.Name, &u.Role, &created, &u.Manual)
 	switch {
 	case err == nil:
 		u.CreatedAt = parseTime(created)
+		if !id.Managed || u.Manual || u.Role == role {
+			break
+		}
+		if role == "" {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, u.ID); err != nil {
+				return "", nil, err
+			}
+			if err := tx.Commit(); err != nil {
+				return "", nil, err
+			}
+			return "", nil, ErrNotAllowed
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, string(role), u.ID); err != nil {
+			return "", nil, err
+		}
+		u.Role = role
+	case errors.Is(err, sql.ErrNoRows) && role == "":
+		return "", nil, ErrNotAllowed
 	case errors.Is(err, sql.ErrNoRows):
 		now := s.now()
 		base := cleanUserName(id.Name)
