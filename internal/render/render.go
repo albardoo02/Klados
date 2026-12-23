@@ -84,23 +84,30 @@ func (defaultLinks) Resolve(target string) (string, bool) { return "/wiki/" + es
 // state は 1 回の描画の作業領域
 type state struct {
 	r        *Renderer
+	links    Links
 	ids      *headingIDs
 	parsed   map[*markup.Markdown]ast.Node
 	issues   []markup.Issue
-	links    []string
+	targets  []string
 	seen     map[string]bool
 	headings []Heading
 }
 
 // Render はページを描画する
-func (r *Renderer) Render(doc *markup.Document) Result {
-	st := &state{r: r, ids: newHeadingIDs(), parsed: map[*markup.Markdown]ast.Node{}, seen: map[string]bool{}}
+func (r *Renderer) Render(doc *markup.Document) Result { return r.RenderWith(doc, r.opts.Links) }
+
+// RenderWith は Wiki リンクの解決方法を指定して描画する（保存中のトランザクションから引くときなど）
+func (r *Renderer) RenderWith(doc *markup.Document, links Links) Result {
+	if links == nil {
+		links = r.opts.Links
+	}
+	st := &state{r: r, links: links, ids: newHeadingIDs(), parsed: map[*markup.Markdown]ast.Node{}, seen: map[string]bool{}}
 	// 1 周目: Markdown を解析し、見出しとリンクを集める（目次ブロックが全体の見出しを使うため）
 	st.prepare(doc.Body)
 	// 2 周目: 描画
 	var b strings.Builder
 	st.renderNodes(&b, doc.Body)
-	return Result{HTML: template.HTML(b.String()), Issues: st.issues, Links: st.links, Headings: st.headings}
+	return Result{HTML: template.HTML(b.String()), Issues: st.issues, Links: st.targets, Headings: st.headings}
 }
 
 func (st *state) prepare(nodes []markup.Node) {
@@ -117,6 +124,10 @@ func (st *state) prepare(nodes []markup.Node) {
 				switch v := an.(type) {
 				case *WikiLink:
 					st.resolve(v)
+				case *ast.Image:
+					v.Destination = st.r.mediaDest(v.Destination)
+				case *ast.Link:
+					v.Destination = st.r.mediaDest(v.Destination)
 				case *ast.Heading:
 					id, _ := v.AttributeString("id")
 					idStr, _ := id.([]byte)
@@ -141,11 +152,11 @@ func (st *state) resolve(l *WikiLink) {
 		l.Href, l.Exists = frag, true
 		return
 	}
-	href, exists := st.r.opts.Links.Resolve(target)
+	href, exists := st.links.Resolve(target)
 	l.Href, l.Exists = href+frag, exists
 	if !st.seen[target] {
 		st.seen[target] = true
-		st.links = append(st.links, target)
+		st.targets = append(st.targets, target)
 	}
 }
 
@@ -231,6 +242,19 @@ func directiveHead(d *markup.Directive) string {
 		s += "[" + d.Label + "]"
 	}
 	return s + d.Attrs.String()
+}
+
+// mediaDest は Markdown の画像・リンク先の media/<name> をメディアの URL にする
+func (r *Renderer) mediaDest(dest []byte) []byte {
+	s := string(dest)
+	if !strings.HasPrefix(s, "media/") {
+		return dest
+	}
+	name, err := url.PathUnescape(strings.TrimPrefix(s, "media/"))
+	if err != nil {
+		return dest
+	}
+	return []byte(r.opts.MediaURL(name))
 }
 
 // plainText は見出しなどの文字だけを取り出す

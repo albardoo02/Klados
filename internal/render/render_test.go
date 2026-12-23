@@ -155,3 +155,8 @@ func TestTextDirectiveLabelIsEscaped(t *testing.T) {
 	res := render(t, `:span[<b>x</b>]{color="red"}`+"\n")
 	contains(t, string(res.HTML), `<span class="k-c-red">&lt;b&gt;x&lt;/b&gt;</span>`)
 }
+
+func TestMarkdownMediaPaths(t *testing.T) {
+	res := render(t, "![図](media/a%20b.png) [資料](media/x.pdf)\n")
+	contains(t, string(res.HTML), `<img src="/media/a%20b.png" alt="図">`, `<a href="/media/x.pdf">資料</a>`)
+}
