@@ -1,0 +1,19 @@
+{{define "main"}}{{with .Data}}
+<h1>メディア</h1>
+{{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{- if .Uploaded}}<p class="notice">アップロードしました。本文には <code>::image[説明]{src="media/{{.Uploaded}}"}</code> と書きます。</p>{{end}}
+<form class="form inline" method="post" action="/special/media" enctype="multipart/form-data">
+  <input type="file" name="file" required accept="image/png,image/jpeg,image/gif,image/webp,application/pdf">
+  <input type="text" name="name" placeholder="名前（省略時はファイル名）">
+  <button type="submit">アップロード</button>
+</form>
+<p class="meta">PNG・JPEG・GIF・WebP・PDF、20 MB まで。</p>
+<ul class="media-grid">
+{{- range .Items}}
+<li>
+  {{- if eq .MIME "application/pdf"}}<a class="pdf" href="/media/{{esc .Name}}">PDF</a>{{else}}<a href="/media/{{esc .Name}}"><img src="/media/{{esc .Name}}" alt="" loading="lazy"></a>{{end}}
+  <code>media/{{.Name}}</code>
+</li>
+{{- end}}
+</ul>
+{{end}}{{end}}

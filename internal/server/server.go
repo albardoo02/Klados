@@ -1,0 +1,343 @@
+// Package server は Wiki の HTTP の層。処理はすべて wiki.Service に任せ、
+// ここでは権限の確認と画面の組み立てだけを行う。
+package server
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/albardoo02/klados/internal/markup"
+	"github.com/albardoo02/klados/internal/wiki"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+// Options はサーバーの設定
+type Options struct {
+	SiteTitle    string
+	SecureCookie bool // HTTPS で配信するとき true（Cookie に Secure を付ける）
+	Logger       *slog.Logger
+}
+
+// Server は Wiki の HTTP ハンドラ
+type Server struct {
+	svc     *wiki.Service
+	opts    Options
+	pages   map[string]*template.Template
+	limiter *limiter
+}
+
+const (
+	sessionCookie = "klados_session"
+	FrontPage     = "index"
+	SidebarPage   = "Klados:Sidebar"
+)
+
+// New は Server を作る
+func New(svc *wiki.Service, opts Options) (*Server, error) {
+	if opts.SiteTitle == "" {
+		opts.SiteTitle = "Klados"
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	s := &Server{svc: svc, opts: opts, pages: map[string]*template.Template{}, limiter: newLimiter(10, 10*time.Minute)}
+	funcs := template.FuncMap{
+		"pageURL":   wiki.URL,
+		"actionURL": actionURL,
+		"esc":       url.PathEscape,
+		"date":      func(t time.Time) string { return t.In(jst).Format("2006-01-02 15:04") },
+		"delta": func(n int) string {
+			if n > 0 {
+				return "+" + strconv.Itoa(n)
+			}
+			return strconv.Itoa(n)
+		},
+		"category": func(slug string) string { name, _ := wiki.IsCategory(slug); return name },
+	}
+	names, err := fs.Glob(templateFS, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range names {
+		base := strings.TrimSuffix(strings.TrimPrefix(n, "templates/"), ".html")
+		if base == "layout" {
+			continue
+		}
+		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", n)
+		if err != nil {
+			return nil, err
+		}
+		s.pages[base] = t
+	}
+	return s, nil
+}
+
+var jst = time.FixedZone("JST", 9*60*60)
+
+// actionURL はページに対する操作の URL（/edit/ページ名 など）を返す
+func actionURL(action, slug string) string {
+	return "/" + action + "/" + strings.TrimPrefix(wiki.URL(slug), "/wiki/")
+}
+
+// Handler はすべての経路をまとめたハンドラを返す
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	static, _ := fs.Sub(staticFS, "static")
+	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheFor(http.FileServerFS(static), 24*time.Hour)))
+
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, wiki.URL(FrontPage), http.StatusFound)
+	})
+	mux.HandleFunc("GET /wiki/{slug...}", s.view)
+	mux.HandleFunc("GET /edit/{slug...}", s.editor(s.editForm))
+	mux.HandleFunc("POST /edit/{slug...}", s.editor(s.editSave))
+	mux.HandleFunc("POST /preview", s.editor(s.preview))
+	mux.HandleFunc("GET /history/{slug...}", s.history)
+	mux.HandleFunc("GET /revision/{id}", s.revision)
+	mux.HandleFunc("GET /diff/{id}", s.diff)
+	mux.HandleFunc("GET /move/{slug...}", s.editor(s.moveForm))
+	mux.HandleFunc("POST /move/{slug...}", s.editor(s.move))
+	mux.HandleFunc("POST /delete/{slug...}", s.admin(s.delete))
+
+	mux.HandleFunc("GET /special/recent", s.recent)
+	mux.HandleFunc("GET /special/all", s.all)
+	mux.HandleFunc("GET /special/categories", s.categories)
+	mux.HandleFunc("GET /special/wanted", s.wanted)
+	mux.HandleFunc("GET /special/search", s.search)
+	mux.HandleFunc("GET /special/media", s.editor(s.mediaList))
+	mux.HandleFunc("POST /special/media", s.editor(s.upload))
+	mux.HandleFunc("GET /media/{name}", s.media)
+
+	mux.HandleFunc("GET /login", s.loginForm)
+	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("POST /logout", s.logout)
+
+	csrf := http.NewCrossOriginProtection()
+	return s.recoverer(securityHeaders(csrf.Handler(s.withUser(mux))))
+}
+
+// ---- 利用者と権限 ----
+
+type ctxKey struct{}
+
+func userFrom(r *http.Request) *wiki.User {
+	u, _ := r.Context().Value(ctxKey{}).(*wiki.User)
+	return u
+}
+
+func (s *Server) withUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(sessionCookie); err == nil {
+			u, err := s.svc.SessionUser(r.Context(), c.Value)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			if u != nil {
+				r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, u))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// editor はログインしている利用者だけに通す
+func (s *Server) editor(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if userFrom(r) == nil {
+			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+			return
+		}
+		h(w, r)
+	}
+}
+
+// admin は管理者だけに通す
+func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !userFrom(r).IsAdmin() {
+			s.status(w, r, http.StatusForbidden, "この操作は管理者だけができます")
+			return
+		}
+		h(w, r)
+	}
+}
+
+// ---- 画面の描画 ----
+
+type pageData struct {
+	SiteTitle string
+	Title     string
+	User      *wiki.User
+	Sidebar   template.HTML
+	Query     string
+	Data      any
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name, title string, data any) {
+	t, ok := s.pages[name]
+	if !ok {
+		http.Error(w, "template not found: "+name, http.StatusInternalServerError)
+		return
+	}
+	pd := pageData{SiteTitle: s.opts.SiteTitle, Title: title, User: userFrom(r), Data: data, Query: r.URL.Query().Get("q")}
+	if side, err := s.svc.Page(r.Context(), SidebarPage); err == nil {
+		pd.Sidebar = side.HTML
+	}
+	var b strings.Builder
+	if err := t.Execute(&b, pd); err != nil {
+		s.opts.Logger.Error("template", "name", name, "err", err)
+		http.Error(w, "画面を表示できません", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(b.String()))
+}
+
+func (s *Server) status(w http.ResponseWriter, r *http.Request, code int, msg string) {
+	s.render(w, r, code, "message", http.StatusText(code), msg)
+}
+
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, wiki.ErrNotFound):
+		s.status(w, r, http.StatusNotFound, err.Error())
+	case errors.Is(err, wiki.ErrBadSlug):
+		s.status(w, r, http.StatusBadRequest, err.Error())
+	default:
+		s.opts.Logger.Error("request failed", "path", r.URL.Path, "err", err)
+		s.status(w, r, http.StatusInternalServerError, "サーバーで問題が起きました")
+	}
+}
+
+func (s *Server) recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if v := recover(); v != nil {
+				if v == http.ErrAbortHandler {
+					panic(v)
+				}
+				s.opts.Logger.Error("panic", "path", r.URL.Path, "value", v)
+				http.Error(w, "サーバーで問題が起きました", http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	const csp = "default-src 'self'; img-src 'self' https: data:; frame-src https://www.youtube-nocookie.com; " +
+		"style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", csp)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func cacheFor(next http.Handler, d time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(int(d.Seconds())))
+		next.ServeHTTP(w, r)
+	})
+}
+
+// slugParam は URL のページ名を正規化する。正規の URL でなければそちらへ転送して false を返す
+func (s *Server) slugParam(w http.ResponseWriter, r *http.Request, prefix string) (string, bool) {
+	slug, err := wiki.NormalizeSlug(r.PathValue("slug"))
+	if err != nil {
+		s.status(w, r, http.StatusBadRequest, err.Error())
+		return "", false
+	}
+	canonical := actionURL(strings.Trim(prefix, "/"), slug)
+	if r.URL.Path != mustUnescape(canonical) {
+		target := canonical
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusMovedPermanently)
+		return "", false
+	}
+	return slug, true
+}
+
+func mustUnescape(p string) string {
+	u, err := url.PathUnescape(p)
+	if err != nil {
+		return p
+	}
+	return u
+}
+
+// ---- ログイン回数の制限 ----
+
+type limiter struct {
+	mu     sync.Mutex
+	max    int
+	window time.Duration
+	hits   map[string][]time.Time
+}
+
+func newLimiter(max int, window time.Duration) *limiter {
+	return &limiter{max: max, window: window, hits: map[string][]time.Time{}}
+}
+
+func (l *limiter) allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	keep := l.hits[key][:0]
+	for _, t := range l.hits[key] {
+		if now.Sub(t) < l.window {
+			keep = append(keep, t)
+		}
+	}
+	if len(keep) >= l.max {
+		l.hits[key] = keep
+		return false
+	}
+	l.hits[key] = append(keep, now)
+	if len(l.hits) > 10000 {
+		l.hits = map[string][]time.Time{}
+	}
+	return true
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// issuesView は記法の問題を行番号順に並べたもの
+func issuesView(issues []markup.Issue) []markup.Issue {
+	out := append([]markup.Issue(nil), issues...)
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j-1].Line > out[j].Line; j-- {
+			out[j-1], out[j] = out[j], out[j-1]
+		}
+	}
+	return out
+}

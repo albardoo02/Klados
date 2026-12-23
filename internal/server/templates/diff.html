@@ -1,0 +1,17 @@
+{{define "main"}}{{with .Data}}
+<div class="page-head">
+  <h1>差分: {{.New.Title}}</h1>
+  <nav class="page-tabs"><a href="{{pageURL .New.Slug}}">最新</a><a href="{{actionURL "history" .New.Slug}}">履歴</a></nav>
+</div>
+<p class="meta">
+  {{- if .Old}}<a href="/revision/{{.Old.ID}}">{{date .Old.CreatedAt}}（{{.Old.UserName}}）</a>{{else}}新規作成{{end}}
+  → <a href="/revision/{{.New.ID}}">{{date .New.CreatedAt}}（{{.New.UserName}}）</a>{{if .New.Summary}} ／ {{.New.Summary}}{{end}}
+</p>
+<table class="diff">
+{{- range .Lines}}
+{{- if .IsSkip}}<tr class="skip"><td colspan="3">… {{.Skipped}} 行省略 …</td></tr>
+{{- else}}<tr class="op-{{.Class}}"><td class="ln">{{if .OldLine}}{{.OldLine}}{{end}}</td><td class="ln">{{if .NewLine}}{{.NewLine}}{{end}}</td><td class="tx">{{.Text}}</td></tr>
+{{- end}}
+{{- end}}
+</table>
+{{end}}{{end}}

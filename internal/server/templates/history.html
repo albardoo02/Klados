@@ -1,0 +1,20 @@
+{{define "main"}}{{with .Data}}
+<div class="page-head">
+  <h1>履歴: {{.Slug}}</h1>
+  <nav class="page-tabs"><a href="{{pageURL .Slug}}">表示</a></nav>
+</div>
+<table class="list">
+  <thead><tr><th>日時</th><th>編集者</th><th>差</th><th>要約</th><th></th></tr></thead>
+  <tbody>
+  {{- range .Revisions}}
+  <tr>
+    <td><a href="/revision/{{.ID}}">{{date .CreatedAt}}</a></td>
+    <td>{{.UserName}}</td>
+    <td class="{{if gt .Delta 0}}plus{{else if lt .Delta 0}}minus{{end}}">{{delta .Delta}}</td>
+    <td>{{.Summary}}</td>
+    <td><a href="/diff/{{.ID}}">差分</a></td>
+  </tr>
+  {{- end}}
+  </tbody>
+</table>
+{{end}}{{end}}

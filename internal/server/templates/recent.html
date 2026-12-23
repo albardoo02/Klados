@@ -1,0 +1,17 @@
+{{define "main"}}
+<h1>最近の更新</h1>
+<table class="list">
+  <thead><tr><th>日時</th><th>ページ</th><th>編集者</th><th>差</th><th>要約</th></tr></thead>
+  <tbody>
+  {{- range .Data}}
+  <tr>
+    <td><a href="/diff/{{.ID}}">{{date .CreatedAt}}</a></td>
+    <td><a href="{{pageURL .Slug}}">{{.Title}}</a></td>
+    <td>{{.UserName}}</td>
+    <td class="{{if gt .Delta 0}}plus{{else if lt .Delta 0}}minus{{end}}">{{delta .Delta}}</td>
+    <td>{{.Summary}}</td>
+  </tr>
+  {{- end}}
+  </tbody>
+</table>
+{{end}}

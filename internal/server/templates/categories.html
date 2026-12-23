@@ -1,0 +1,6 @@
+{{define "main"}}
+<h1>カテゴリ</h1>
+<ul class="columns-list">
+{{- range .Data}}<li><a href="{{pageURL (printf "Category:%s" .Name)}}">{{.Name}}</a> <small>（{{.Count}}）</small></li>{{end}}
+</ul>
+{{end}}

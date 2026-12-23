@@ -1,0 +1,7 @@
+{{define "main"}}
+<h1>まだ無いページ</h1>
+<p class="meta">リンクされているのに、まだ作られていないページです。</p>
+<ul class="columns-list">
+{{- range .Data}}<li><a class="wikilink-new" href="{{pageURL .Name}}">{{.Name}}</a> <small>（{{.Count}} 件からリンク）</small></li>{{end}}
+</ul>
+{{end}}

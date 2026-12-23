@@ -1,0 +1,40 @@
+{{define "main"}}{{with .Data}}
+<div class="page-head">
+  <h1>{{if .Exists}}編集{{else}}作成{{end}}: {{.Slug}}</h1>
+  <nav class="page-tabs">{{if .Exists}}<a href="{{pageURL .Slug}}">表示</a><a href="{{actionURL "history" .Slug}}">履歴</a>{{end}}</nav>
+</div>
+{{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{- if .Message}}<p class="notice">{{.Message}} <a href="{{pageURL .Slug}}">ページを見る</a></p>{{end}}
+{{- if .Issues}}
+<ul class="issues">{{range .Issues}}<li>{{.Line}} 行目: {{.Message}}</li>{{end}}</ul>
+{{- end}}
+<form class="editor" method="post" action="{{actionURL "edit" .Slug}}" data-preview="/preview">
+  <input type="hidden" name="base_revision" value="{{.BaseRevision}}">
+  <div class="editor-panes">
+    <textarea name="source" spellcheck="false" aria-label="本文">{{.Source}}</textarea>
+    <div class="editor-preview" aria-live="polite"></div>
+  </div>
+  <div class="editor-bar">
+    <input type="text" name="summary" value="{{.Summary}}" placeholder="変更の要約（任意）" maxlength="200">
+    <button type="button" class="secondary" data-action="preview">プレビュー</button>
+    <button type="submit">保存</button>
+  </div>
+  <details class="help"><summary>書き方</summary>
+    <ul>
+      <li>本文は Markdown です。<code>[[ページ名]]</code> <code>[[ページ名|表示名]]</code> で Wiki リンク、<code>==強調==</code> でマーカー。</li>
+      <li>カテゴリは先頭の <code>categories: [名前]</code> で付けます。<code>draft: true</code> で下書きになります。</li>
+      <li>ブロック: <code>::image[説明]{src="media/名前"}</code>、<code>:::note{type="warning"}</code> … <code>:::</code>、<code>:::details[見出し]</code> … <code>:::</code>、<code>::toc</code></li>
+      <li>文字の色: <code>:span[文字]{color="red"}</code>。画像は <a href="/special/media" target="_blank">メディア</a> からアップロードできます。</li>
+    </ul>
+  </details>
+</form>
+{{- if and .Exists $.User.IsAdmin}}
+<details class="danger-zone"><summary>ページを削除する</summary>
+  <form method="post" action="{{actionURL "delete" .Slug}}">
+    <p>履歴もすべて消えます。確認のためページ名を入力してください。</p>
+    <input type="text" name="confirm" required placeholder="{{.Slug}}">
+    <button type="submit" class="danger">削除</button>
+  </form>
+</details>
+{{- end}}
+{{end}}{{end}}

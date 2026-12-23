@@ -1,0 +1,10 @@
+{{define "main"}}{{with .Data}}
+<h1>移動: {{.Slug}}</h1>
+{{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<form class="form" method="post" action="{{actionURL "move" .Slug}}">
+  <label>新しい名前 <input type="text" name="to" value="{{.To}}" required></label>
+  <label>理由（任意） <input type="text" name="reason" maxlength="200"></label>
+  <p class="meta">元の名前には新しい名前へ転送するページが残ります。</p>
+  <button type="submit">移動</button>
+</form>
+{{end}}{{end}}

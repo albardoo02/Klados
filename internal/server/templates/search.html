@@ -1,0 +1,16 @@
+{{define "main"}}{{with .Data}}
+<h1>検索</h1>
+<form class="form inline" action="/special/search" method="get">
+  <input type="search" name="q" value="{{.Query}}" autofocus>
+  <button type="submit">探す</button>
+</form>
+{{- if .Query}}
+{{- if .Exact}}<p>同じ名前のページ: <a href="{{pageURL .Exact}}">{{.Exact}}</a></p>
+{{- else if $.User}}<p><a href="{{actionURL "edit" .Query}}">「{{.Query}}」というページを作る</a></p>{{end}}
+{{- if .Hits}}
+<ol class="search-results">
+{{- range .Hits}}<li><a href="{{pageURL .Slug}}">{{.Title}}</a> <small>{{.Slug}}</small><p>{{.Snippet}}</p></li>{{end}}
+</ol>
+{{- else}}<p>見つかりませんでした。</p>{{end}}
+{{- end}}
+{{end}}{{end}}
