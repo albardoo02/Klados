@@ -1,0 +1,129 @@
+// Package db は SQLite のデータベースを開き、スキーマを最新にする。
+package db
+
+import (
+	"database/sql"
+	"fmt"
+	"net/url"
+
+	_ "modernc.org/sqlite" // CGO 不要の SQLite ドライバ
+)
+
+// migrations は順に適用するスキーマの変更。適用済みの数は PRAGMA user_version に記録する。
+// 既存の要素は書き換えず、変更は必ず末尾に追加する。
+var migrations = []string{
+	`
+CREATE TABLE users (
+	id            INTEGER PRIMARY KEY,
+	name          TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	password_hash TEXT NOT NULL,
+	role          TEXT NOT NULL CHECK (role IN ('admin', 'editor')),
+	created_at    TEXT NOT NULL
+);
+
+CREATE TABLE sessions (
+	token_hash BLOB PRIMARY KEY,
+	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	expires_at TEXT NOT NULL
+);
+
+CREATE TABLE pages (
+	id          INTEGER PRIMARY KEY,
+	slug        TEXT NOT NULL UNIQUE,
+	title       TEXT NOT NULL,
+	source      TEXT NOT NULL,
+	html        TEXT NOT NULL,
+	draft       INTEGER NOT NULL DEFAULT 0,
+	position    INTEGER NOT NULL DEFAULT 0,
+	redirect_to TEXT,
+	revision_id INTEGER,
+	created_at  TEXT NOT NULL,
+	updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE revisions (
+	id         INTEGER PRIMARY KEY,
+	page_id    INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+	slug       TEXT NOT NULL,
+	title      TEXT NOT NULL,
+	source     TEXT NOT NULL,
+	user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+	user_name  TEXT NOT NULL,
+	summary    TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX revisions_page ON revisions(page_id, id);
+
+CREATE TABLE links (
+	from_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+	to_slug TEXT NOT NULL,
+	PRIMARY KEY (from_id, to_slug)
+);
+CREATE INDEX links_to ON links(to_slug);
+
+CREATE TABLE page_categories (
+	page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+	name    TEXT NOT NULL,
+	PRIMARY KEY (page_id, name)
+);
+CREATE INDEX page_categories_name ON page_categories(name);
+
+CREATE TABLE media (
+	name       TEXT PRIMARY KEY,
+	mime       TEXT NOT NULL,
+	size       INTEGER NOT NULL,
+	user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+	created_at TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE pages_fts USING fts5(title, body, tokenize = 'trigram');
+`,
+}
+
+// Open はデータベースを開き、未適用のスキーマ変更を適用する
+func Open(path string) (*sql.DB, error) {
+	q := url.Values{}
+	q.Add("_pragma", "journal_mode(WAL)")
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "foreign_keys(1)")
+	q.Add("_pragma", "synchronous(NORMAL)")
+	q.Set("_txlock", "immediate")
+	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func migrate(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > len(migrations) {
+		return fmt.Errorf("データベースのバージョン %d はこの Klados より新しいです", version)
+	}
+	for i := version; i < len(migrations); i++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("スキーマ %d を適用できません: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
