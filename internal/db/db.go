@@ -89,6 +89,30 @@ CREATE TABLE user_identities (
 );
 CREATE INDEX user_identities_user ON user_identities(user_id);
 `,
+	// ゴミ箱。seq は削除前の版の番号で、順番を保つためだけに使う
+	`
+CREATE TABLE trash (
+	id         INTEGER PRIMARY KEY,
+	slug       TEXT NOT NULL,
+	title      TEXT NOT NULL,
+	user_name  TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	deleted_at TEXT NOT NULL
+);
+
+CREATE TABLE trash_revisions (
+	trash_id   INTEGER NOT NULL REFERENCES trash(id) ON DELETE CASCADE,
+	seq        INTEGER NOT NULL,
+	slug       TEXT NOT NULL,
+	title      TEXT NOT NULL,
+	source     TEXT NOT NULL,
+	user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+	user_name  TEXT NOT NULL,
+	summary    TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (trash_id, seq)
+);
+`,
 }
 
 // Open はデータベースを開き、未適用のスキーマ変更を適用する

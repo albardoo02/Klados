@@ -25,6 +25,8 @@ klados serve -data ./data -addr :8080 -title "私の Wiki"
 - バックアップは `./data` ディレクトリのコピーだけで済みます（`klados.db` と `media/`）。
 - HTTPS のリバースプロキシ（Caddy など）の後ろで公開するときは `-secure-cookie` を付けてください。
 - 編集者は `klados user add -role editor 名前` で追加します。誰でも読めて、ログインした人だけが編集できます。
+- 身内だけで使うときは `-private` を付けると、ログインした人だけが見られます。ログインした人は全員編集もできます。
+- 削除したページはゴミ箱に入り、管理者が履歴ごと戻せます。過去の版には、履歴から版を開いて戻せます。
 - 権限の変更は `klados user role -role admin 名前`、削除は `klados user remove 名前` です。
 - 時刻はサーバーのタイムゾーンで表示します。変えるときは環境変数 `TZ=Asia/Tokyo` などを指定してください。
 - 左側のメニューは `Klados:Sidebar` というページを作ると表示されます。トップページは `index` です。

@@ -35,6 +35,8 @@ type Options struct {
 	// BaseURL は外から見たサイトの URL（https://wiki.example.com）。外部ログインの戻り先に使う
 	BaseURL       string
 	AuthProviders []AuthProvider
+	// Private が true なら、ログインしていない人には何も見せない
+	Private bool
 }
 
 // Server は Wiki の HTTP ハンドラ
@@ -116,6 +118,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /move/{slug...}", s.editor(s.move))
 	mux.HandleFunc("POST /delete/{slug...}", s.admin(s.delete))
 
+	mux.HandleFunc("POST /revert/{id}", s.editor(s.revert))
+	mux.HandleFunc("GET /special/trash", s.admin(s.trash))
+	mux.HandleFunc("POST /special/trash/{id}/restore", s.admin(s.restore))
+	mux.HandleFunc("POST /special/trash/{id}/purge", s.admin(s.purge))
+
 	mux.HandleFunc("GET /special/recent", s.recent)
 	mux.HandleFunc("GET /special/all", s.all)
 	mux.HandleFunc("GET /special/categories", s.categories)
@@ -132,7 +139,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/{provider}/callback", s.authCallback)
 
 	csrf := http.NewCrossOriginProtection()
-	return s.recoverer(securityHeaders(csrf.Handler(s.withUser(mux))))
+	return s.recoverer(securityHeaders(csrf.Handler(s.withUser(s.gate(mux)))))
 }
 
 // ---- 利用者と権限 ----
@@ -160,11 +167,35 @@ func (s *Server) withUser(next http.Handler) http.Handler {
 	})
 }
 
+// gate は非公開のサイトで、ログインしていない人をログイン画面へ送る
+func (s *Server) gate(next http.Handler) http.Handler {
+	if !s.opts.Private {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 見せてよいものだけを挙げる。経路を足したときに公開されてしまわないようにするため
+		open := r.URL.Path == "/login" || strings.HasPrefix(r.URL.Path, "/static/") || strings.HasPrefix(r.URL.Path, "/auth/")
+		if userFrom(r) == nil && !open {
+			s.toLogin(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) toLogin(w http.ResponseWriter, r *http.Request) {
+	next := "/"
+	if r.Method == http.MethodGet {
+		next = r.URL.RequestURI()
+	}
+	http.Redirect(w, r, "/login?next="+url.QueryEscape(next), http.StatusSeeOther)
+}
+
 // editor はログインしている利用者だけに通す
 func (s *Server) editor(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if userFrom(r) == nil {
-			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+			s.toLogin(w, r)
 			return
 		}
 		h(w, r)
@@ -190,6 +221,7 @@ type pageData struct {
 	User      *wiki.User
 	Sidebar   template.HTML
 	Query     string
+	Locked    bool // 非公開のサイトをログインせずに見ている（メニューなどを出さない）
 	Data      any
 }
 
@@ -200,7 +232,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 		return
 	}
 	pd := pageData{SiteTitle: s.opts.SiteTitle, Title: title, User: userFrom(r), Data: data, Query: r.URL.Query().Get("q")}
-	if side, err := s.svc.Page(r.Context(), SidebarPage); err == nil {
+	pd.Locked = s.opts.Private && pd.User == nil
+	if side, err := s.svc.Page(r.Context(), SidebarPage); err == nil && !pd.Locked {
 		pd.Sidebar = side.HTML
 	}
 	var b strings.Builder
@@ -226,6 +259,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		s.status(w, r, http.StatusBadRequest, err.Error())
 	case errors.Is(err, wiki.ErrForbidden):
 		s.status(w, r, http.StatusForbidden, err.Error())
+	case errors.Is(err, wiki.ErrConflict), errors.Is(err, wiki.ErrExists):
+		s.status(w, r, http.StatusConflict, err.Error())
 	default:
 		s.opts.Logger.Error("request failed", "path", r.URL.Path, "err", err)
 		s.status(w, r, http.StatusInternalServerError, "サーバーで問題が起きました")

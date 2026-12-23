@@ -1,0 +1,27 @@
+{{define "main"}}
+<h1>ゴミ箱</h1>
+{{- if .Data}}
+<table class="list">
+  <thead><tr><th>削除した日時</th><th>ページ</th><th>削除した人</th><th>版の数</th><th></th></tr></thead>
+  <tbody>
+  {{- range .Data}}
+  <tr>
+    <td>{{date .DeletedAt}}</td>
+    <td>{{.Title}} <small>（{{.Slug}}）</small></td>
+    <td>{{.UserName}}</td>
+    <td>{{.Revisions}}</td>
+    <td>
+      <form method="post" action="/special/trash/{{.ID}}/restore"><button type="submit">元に戻す</button></form>
+      <details class="danger-zone"><summary>完全に消す</summary>
+        <form method="post" action="/special/trash/{{.ID}}/purge">
+          <p>履歴も消え、元に戻せなくなります。</p>
+          <button type="submit" class="danger">完全に消す</button>
+        </form>
+      </details>
+    </td>
+  </tr>
+  {{- end}}
+  </tbody>
+</table>
+{{- else}}<p>ゴミ箱は空です。</p>{{end}}
+{{end}}

@@ -232,7 +232,32 @@ func (s *Server) revision(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.render(w, r, http.StatusOK, "revision", "版 "+strconv.FormatInt(rev.ID, 10)+": "+rev.Title, rev)
+	page, err := s.svc.Page(r.Context(), rev.Slug)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "revision", "版 "+strconv.FormatInt(rev.ID, 10)+": "+rev.Title, revisionData{Revision: rev, Current: page.RevisionID})
+}
+
+type revisionData struct {
+	*wiki.Revision
+	Current int64 // 最新の版の番号
+}
+
+func (s *Server) revert(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	base, berr := strconv.ParseInt(r.PostFormValue("base_revision"), 10, 64)
+	if err != nil || berr != nil || base <= 0 {
+		s.status(w, r, http.StatusBadRequest, "送信内容を読めません")
+		return
+	}
+	res, err := s.svc.Revert(r.Context(), id, base, userFrom(r))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, wiki.URL(res.Page.Slug), http.StatusSeeOther)
 }
 
 type diffData struct {
@@ -311,7 +336,47 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/special/recent", http.StatusSeeOther)
+	http.Redirect(w, r, "/special/trash", http.StatusSeeOther)
+}
+
+func (s *Server) trash(w http.ResponseWriter, r *http.Request) {
+	items, err := s.svc.Trash(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "trash", "ゴミ箱", items)
+}
+
+func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.fail(w, r, wiki.ErrNotFound)
+		return
+	}
+	slug, err := s.svc.Restore(r.Context(), id, userFrom(r))
+	if errors.Is(err, wiki.ErrExists) {
+		s.status(w, r, http.StatusConflict, "同じ名前のページがすでにあります。先にそのページを移動してから、もう一度戻してください")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, wiki.URL(slug), http.StatusSeeOther)
+}
+
+func (s *Server) purge(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.fail(w, r, wiki.ErrNotFound)
+		return
+	}
+	if err := s.svc.Purge(r.Context(), id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/special/trash", http.StatusSeeOther)
 }
 
 // ---- 特別ページ ----
@@ -436,7 +501,11 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", m.MIME)
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	h.Set("Cache-Control", "public, max-age=86400")
+	scope := "public"
+	if s.opts.Private {
+		scope = "private" // 途中のキャッシュ（CDN など）に残さない
+	}
+	h.Set("Cache-Control", scope+", max-age=86400")
 	if !strings.HasPrefix(m.MIME, "image/") {
 		h.Set("Content-Disposition", `attachment; filename*=UTF-8''`+url.PathEscape(m.Name))
 	}

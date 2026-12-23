@@ -31,7 +31,7 @@
 {{- if and .Exists $.User.IsAdmin}}
 <details class="danger-zone"><summary>ページを削除する</summary>
   <form method="post" action="{{actionURL "delete" .Slug}}">
-    <p>履歴もすべて消えます。確認のためページ名を入力してください。</p>
+    <p>履歴ごとゴミ箱へ移します。確認のためページ名を入力してください。</p>
     <input type="text" name="confirm" required placeholder="{{.Slug}}">
     <button type="submit" class="danger">削除</button>
   </form>

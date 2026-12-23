@@ -30,7 +30,7 @@ import (
 var version = "dev"
 
 const usage = `使い方:
-  klados serve [-data ./data] [-addr :8080] [-title 名前] [-secure-cookie] [-base-url URL]
+  klados serve [-data ./data] [-addr :8080] [-title 名前] [-secure-cookie] [-base-url URL] [-private]
       Wiki を起動する
   klados user add [-data ./data] [-role editor|admin] <名前>
   klados user passwd [-data ./data] <名前>
@@ -105,6 +105,7 @@ func serve(args []string, stderr io.Writer) int {
 	addr := fs.String("addr", ":8080", "待ち受けるアドレス")
 	title := fs.String("title", "Klados", "サイトの名前")
 	secure := fs.Bool("secure-cookie", false, "HTTPS で公開するとき指定する（Cookie に Secure を付ける）")
+	private := fs.Bool("private", false, "ログインした人だけに見せる")
 	baseURL := fs.String("base-url", "", "外から見たサイトの URL（外部ログインの戻り先に使う）")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -123,7 +124,7 @@ func serve(args []string, stderr io.Writer) int {
 		return 1
 	}
 	srv, err := server.New(svc, server.Options{
-		SiteTitle: *title, SecureCookie: *secure, Logger: log, BaseURL: *baseURL, AuthProviders: providers,
+		SiteTitle: *title, SecureCookie: *secure, Logger: log, BaseURL: *baseURL, AuthProviders: providers, Private: *private,
 	})
 	if err != nil {
 		log.Error("起動できません", "err", err)

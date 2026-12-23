@@ -10,10 +10,12 @@
 <body>
 <header class="site-header">
   <a class="site-title" href="/">{{.SiteTitle}}</a>
+  {{- if not .Locked}}
   <form class="site-search" action="/special/search" method="get" role="search">
     <input type="search" name="q" value="{{.Query}}" placeholder="ページを探す" aria-label="ページを探す">
     <input type="hidden" name="go" value="1">
   </form>
+  {{- end}}
   <nav class="site-user">
     {{- if .User}}
     <span>{{.User.Name}}</span>
@@ -24,6 +26,7 @@
   </nav>
 </header>
 <div class="site-body">
+  {{- if not .Locked}}
   <aside class="site-side">
     {{if .Sidebar}}<div class="content">{{.Sidebar}}</div>{{end}}
     <ul class="side-links">
@@ -34,8 +37,12 @@
       {{- if .User}}
       <li><a href="/special/media">メディア</a></li>
       {{- end}}
+      {{- if .User.IsAdmin}}
+      <li><a href="/special/trash">ゴミ箱</a></li>
+      {{- end}}
     </ul>
   </aside>
+  {{- end}}
   <main class="site-main">
 {{template "main" .}}
   </main>

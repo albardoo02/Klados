@@ -38,7 +38,7 @@ func (s *Service) Recent(ctx context.Context, limit int) ([]Revision, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT r.id, r.page_id, p.slug, r.title, length(r.source), r.user_name, r.summary, r.created_at,
 			length(r.source) - COALESCE((SELECT length(o.source) FROM revisions o WHERE o.page_id = r.page_id AND o.id < r.id ORDER BY o.id DESC LIMIT 1), 0)
 		FROM revisions r JOIN pages p ON p.id = r.page_id
-		WHERE p.draft = 0 ORDER BY r.id DESC LIMIT ?`, limit)
+		WHERE p.draft = 0 ORDER BY r.created_at DESC, r.id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}

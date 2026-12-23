@@ -261,13 +261,9 @@ func (s *Service) Save(ctx context.Context, in SaveInput) (*SaveResult, error) {
 	if title == "" {
 		title = defaultTitle(slug)
 	}
-	redirect := sql.NullString{}
-	if m.Redirect != "" {
-		if r, err := NormalizeSlug(m.Redirect); err == nil && r != slug {
-			redirect = sql.NullString{String: r, Valid: true}
-		} else {
-			issues = append(issues, markup.Issue{Line: 1, Message: "redirect の転送先が正しくありません"})
-		}
+	redirect, ok := redirectTarget(m, slug)
+	if !ok {
+		issues = append(issues, markup.Issue{Line: 1, Message: "redirect の転送先が正しくありません"})
 	}
 	ts := at.UTC().Format(timeFormat)
 
@@ -314,6 +310,18 @@ func (s *Service) Save(ctx context.Context, in SaveInput) (*SaveResult, error) {
 	}
 	s.notifySaved(ctx, SavedEvent{Page: page, User: in.User, Summary: strings.TrimSpace(in.Summary), Created: created})
 	return &SaveResult{Page: page, Issues: issues, Changed: true}, nil
+}
+
+// redirectTarget は frontmatter の redirect を転送先にする。指定が正しくなければ ok は false
+func redirectTarget(m meta, slug string) (target sql.NullString, ok bool) {
+	if m.Redirect == "" {
+		return target, true
+	}
+	r, err := NormalizeSlug(m.Redirect)
+	if err != nil || r == slug {
+		return target, false
+	}
+	return sql.NullString{String: r, Valid: true}, true
 }
 
 // index はリンク・カテゴリ・全文検索の索引を作り直す
@@ -446,32 +454,4 @@ func (s *Service) Move(ctx context.Context, from, to string, user *User, reason 
 func yamlString(s string) string {
 	b, _ := yaml.Marshal(s)
 	return strings.TrimSpace(string(b))
-}
-
-// Delete はページと履歴を消す（管理者用）
-func (s *Service) Delete(ctx context.Context, slug string, user *User) error {
-	if user != nil {
-		if err := s.CanEdit(ctx, user, slug); err != nil {
-			return err
-		}
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	p, err := getPage(ctx, tx, slug)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM pages_fts WHERE rowid = ?`, p.ID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM pages WHERE id = ?`, p.ID); err != nil {
-		return err
-	}
-	if err := s.rerenderLinkers(ctx, tx, slug); err != nil {
-		return err
-	}
-	return tx.Commit()
 }

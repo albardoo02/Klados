@@ -42,6 +42,7 @@ code, pre, textarea { font-family: var(--mono); }
 .site-side { font-size: .93rem; }
 .side-links { list-style: none; padding: 0; margin: var(--space-md) 0 0; border-top: 1px solid var(--line); padding-top: var(--space-sm); }
 .site-main { min-width: 0; }
+.site-main:only-child { grid-column: 1 / -1; }
 @media (max-width: 52rem) {
   .site-body { grid-template-columns: 1fr; }
   .site-side { order: 2; }

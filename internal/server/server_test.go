@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,6 +25,10 @@ type client struct {
 }
 
 func newTestServer(t *testing.T) (*client, *client, *wiki.Service) {
+	return newTestServerWith(t, Options{SiteTitle: "テスト"})
+}
+
+func newTestServerWith(t *testing.T, opts Options) (*client, *client, *wiki.Service) {
 	t.Helper()
 	dir := t.TempDir()
 	d, err := db.Open(filepath.Join(dir, "klados.db"))
@@ -35,7 +40,7 @@ func newTestServer(t *testing.T) (*client, *client, *wiki.Service) {
 	if _, err := svc.CreateUser(context.Background(), "admin", "correct horse battery", wiki.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(svc, Options{SiteTitle: "テスト"})
+	srv, err := New(svc, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,5 +247,149 @@ func TestSafeNext(t *testing.T) {
 		if got := safeNext(in); got != want {
 			t.Errorf("safeNext(%q) = %q", in, got)
 		}
+	}
+}
+
+func TestRevertAndTrash(t *testing.T) {
+	admin, anon, svc := newTestServer(t)
+	ctx := context.Background()
+	save := func(slug, src string) *wiki.Page {
+		t.Helper()
+		res, err := svc.Save(ctx, wiki.SaveInput{Slug: slug, Source: src, UserName: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Page
+	}
+	save("リンク元", "[[対象]]\n")
+	first := save("対象", "---\ncategories: [魔法]\n---\n最初の内容です [[対象]]\n")
+	second := save("対象", "荒らされた\n")
+	id := func(n int64) string { return strconv.FormatInt(n, 10) }
+	target := wiki.URL("対象")
+
+	res, _ := anon.post("/revert/"+id(first.RevisionID), url.Values{"base_revision": {id(second.RevisionID)}})
+	expect(t, res, http.StatusSeeOther)
+	if !strings.HasPrefix(res.Header.Get("Location"), "/login") {
+		t.Errorf("anonymous revert: %s", res.Header.Get("Location"))
+	}
+	if _, body := anon.get("/revision/" + id(first.RevisionID)); strings.Contains(body, "この版に戻す") {
+		t.Error("revert button shown to anonymous readers")
+	}
+	admin.login()
+	if _, body := admin.get("/revision/" + id(first.RevisionID)); !strings.Contains(body, "この版に戻す") {
+		t.Errorf("no revert button:\n%s", body)
+	}
+	if _, body := admin.get("/revision/" + id(second.RevisionID)); strings.Contains(body, "この版に戻す") {
+		t.Error("revert button on the latest revision")
+	}
+	res, _ = admin.post("/revert/"+id(first.RevisionID), url.Values{"base_revision": {id(first.RevisionID)}})
+	expect(t, res, http.StatusConflict)
+	res, _ = admin.post("/revert/"+id(first.RevisionID), url.Values{"base_revision": {id(second.RevisionID)}})
+	expect(t, res, http.StatusSeeOther)
+	page, _ := svc.Page(ctx, "対象")
+	if page.Source != first.Source || page.RevisionID == first.RevisionID {
+		t.Fatalf("revert: %+v", page)
+	}
+
+	res, _ = admin.post("/delete/"+strings.TrimPrefix(target, "/wiki/"), url.Values{"confirm": {"対象"}})
+	expect(t, res, http.StatusSeeOther)
+	res, _ = anon.get(target)
+	expect(t, res, http.StatusNotFound)
+	if hits, _ := svc.Search(ctx, "最初の内容", true, 10); len(hits) != 0 {
+		t.Errorf("deleted page is searchable: %v", hits)
+	}
+	if p, _ := svc.Page(ctx, "リンク元"); !strings.Contains(string(p.HTML), "wikilink-new") {
+		t.Error("link to the deleted page is not red")
+	}
+	res, _ = anon.get("/special/trash")
+	expect(t, res, http.StatusForbidden)
+	trash, err := svc.Trash(ctx)
+	if err != nil || len(trash) != 1 || trash[0].Revisions != 3 || trash[0].UserName != "admin" {
+		t.Fatalf("trash = %+v, %v", trash, err)
+	}
+	if _, body := admin.get("/special/trash"); !strings.Contains(body, "対象") {
+		t.Errorf("trash page:\n%s", body)
+	}
+
+	// 削除後に同じ名前と、同じ版の番号が使われても、戻すときに壊さない
+	save("対象", "別のページ\n")
+	restore := "/special/trash/" + id(trash[0].ID) + "/restore"
+	res, _ = anon.post(restore, url.Values{})
+	expect(t, res, http.StatusForbidden)
+	res, _ = admin.post(restore, url.Values{})
+	expect(t, res, http.StatusConflict)
+	if err := svc.Move(ctx, "対象", "別", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, "対象", nil); err != nil { // 移動で残った転送ページ
+		t.Fatal(err)
+	}
+	res, _ = admin.post(restore, url.Values{})
+	expect(t, res, http.StatusSeeOther)
+	page, err = svc.Page(ctx, "対象")
+	if err != nil || page.Source != first.Source || len(page.Categories) != 1 || strings.Contains(string(page.HTML), "wikilink-new") {
+		t.Fatalf("restored: %+v %v", page, err)
+	}
+	revs, _ := svc.History(ctx, page.ID, 10)
+	if len(revs) != 3 || revs[0].ID != page.RevisionID || revs[2].Summary != "" {
+		t.Errorf("history after restore: %+v", revs)
+	}
+	if hits, _ := svc.Search(ctx, "最初の内容", true, 10); len(hits) != 1 {
+		t.Errorf("restored page is not searchable: %v", hits)
+	}
+	if p, _ := svc.Page(ctx, "リンク元"); strings.Contains(string(p.HTML), "wikilink-new") {
+		t.Error("link to the restored page is red")
+	}
+
+	trash, _ = svc.Trash(ctx)
+	if len(trash) != 1 {
+		t.Fatalf("trash = %+v", trash)
+	}
+	purge := "/special/trash/" + id(trash[0].ID) + "/purge"
+	res, _ = anon.post(purge, url.Values{})
+	expect(t, res, http.StatusForbidden)
+	res, _ = admin.post(purge, url.Values{})
+	expect(t, res, http.StatusSeeOther)
+	if trash, _ = svc.Trash(ctx); len(trash) != 0 {
+		t.Errorf("purge left %+v", trash)
+	}
+}
+
+func TestPrivateSite(t *testing.T) {
+	admin, anon, svc := newTestServerWith(t, Options{SiteTitle: "身内", Private: true})
+	ctx := context.Background()
+	for slug, src := range map[string]string{"index": "内緒の本文\n", SidebarPage: "内緒のメニュー\n"} {
+		if _, err := svc.Save(ctx, wiki.SaveInput{Slug: slug, Source: src, UserName: "t"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.SaveMedia(ctx, "a.png", bytes.NewReader(png1x1), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/", "/wiki/index", "/wiki/nothing", "/history/index", "/revision/1", "/diff/1", "/media/a.png", "/no-such-path",
+		"/special/recent", "/special/all", "/special/categories", "/special/wanted", "/special/trash", "/special/search?q=x"} {
+		res, body := anon.get(p)
+		if res.StatusCode != http.StatusSeeOther || !strings.HasPrefix(res.Header.Get("Location"), "/login?next=") || strings.Contains(body, "内緒") {
+			t.Errorf("%s: %d %s", p, res.StatusCode, body)
+		}
+	}
+	res, body := anon.get("/login")
+	expect(t, res, http.StatusOK)
+	if strings.Contains(body, "内緒") || strings.Contains(body, "/special/") {
+		t.Errorf("login page leaks the menu:\n%s", body)
+	}
+	res, _ = anon.get("/static/klados.css")
+	expect(t, res, http.StatusOK)
+
+	admin.login()
+	res, body = admin.get("/wiki/index")
+	expect(t, res, http.StatusOK)
+	if !strings.Contains(body, "内緒の本文") || !strings.Contains(body, "内緒のメニュー") {
+		t.Errorf("members cannot read:\n%s", body)
+	}
+	res, _ = admin.get("/media/a.png")
+	expect(t, res, http.StatusOK)
+	if cc := res.Header.Get("Cache-Control"); !strings.HasPrefix(cc, "private") {
+		t.Errorf("cache-control = %s", cc)
 	}
 }

@@ -4,5 +4,11 @@
   <nav class="page-tabs"><a href="{{pageURL .Slug}}">最新</a><a href="{{actionURL "history" .Slug}}">履歴</a><a href="/diff/{{.ID}}">差分</a></nav>
 </div>
 <p class="meta">編集者: {{.UserName}}{{if .Summary}} ／ 要約: {{.Summary}}{{end}}</p>
+{{- if and $.User (ne .ID .Current)}}
+<form method="post" action="/revert/{{.ID}}">
+  <input type="hidden" name="base_revision" value="{{.Current}}">
+  <button type="submit">この版に戻す</button>
+</form>
+{{- end}}
 <pre class="source">{{.Source}}</pre>
 {{end}}{{end}}
