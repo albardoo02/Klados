@@ -13,6 +13,7 @@
   --side-head: #e2e8f0;
   --danger: #c0362c;
   --radius: 6px;
+  --icon-external: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E");
   --space-sm: .5rem;
   --space-md: 1rem;
   --space-lg: 2rem;
@@ -85,6 +86,9 @@ html:not(.js) :is(.nav-toggle, .theme-toggle, .toolbar) { display: none; }
 .site-side li > p { margin: 0; }
 .site-side a { color: var(--link); text-decoration: none; }
 .site-side a:hover { text-decoration: underline; }
+/* 外部のサイトへのリンクには、右端に印を付ける */
+.side-tree a:is([href^="http://"], [href^="https://"])::after { content: ""; float: right; width: .85em; height: .85em; margin: .3em 0 0 .5em; background: var(--text-sub); mask: var(--icon-external) center / contain no-repeat; }
+.side-tree li > a:is([href^="http://"], [href^="https://"]) { display: block; }
 .site-side a.wikilink-new { color: var(--text-sub); }
 .site-side li:not(:has(> details)) { padding: .2rem .5rem .2rem 1.35rem; position: relative; border-radius: var(--radius); }
 .site-side li:not(:has(> details))::before { content: ""; position: absolute; left: .55rem; top: .78rem; width: .28rem; height: .28rem; border-radius: 50%; background: var(--text-sub); opacity: .55; }
@@ -274,6 +278,29 @@ mark { background: color-mix(in srgb, var(--c-yellow) 35%, transparent); color: 
 .badge { font-size: .75rem; font-weight: 400; border: 1px solid var(--line); border-radius: 999px; padding: .05rem .6rem; color: var(--text-sub); vertical-align: middle; }
 .badge.on { border-color: var(--c-green); color: var(--c-green); }
 .links-list { list-style: none; padding: 0; display: grid; gap: .6rem; }
+
+/* 左メニューの編集 */
+.menu-panes { display: grid; grid-template-columns: minmax(0, 1fr) 17rem; gap: 1.5rem; align-items: start; }
+.menu-sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.menu-section { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: .75rem; }
+.menu-section-head { display: flex; gap: .4rem; align-items: center; margin-bottom: .5rem; }
+.menu-section-head input { flex: 1; min-width: 0; font-weight: 700; background: var(--side-head); }
+.menu-row { display: flex; gap: .35rem; align-items: center; padding: .15rem 0; margin-left: calc(var(--depth) * 1.4rem); border-top: 2px solid transparent; }
+.menu-row.drop, .menu-end.drop { border-top-color: var(--accent); }
+.menu-row.moving { opacity: .4; }
+.menu-row input { min-width: 0; padding: .2rem .5rem; font-size: .9rem; }
+.menu-row input:first-of-type { flex: 3; } .menu-row input:last-of-type { flex: 4; }
+.menu-end { min-height: 1rem; border-top: 2px solid transparent; }
+.menu-grip { cursor: grab; color: var(--text-sub); padding: 0 .2rem; touch-action: none; user-select: none; }
+.menu-editor .mini { background: transparent; border: 1px solid var(--line); color: var(--text); padding: 0 .4rem; min-width: 1.75rem; line-height: 1.6; font-size: .85rem; border-radius: 4px; flex: none; }
+.menu-editor .mini:hover { background: var(--muted); }
+.menu-editor .mini:disabled { opacity: .3; cursor: default; }
+.menu-preview { position: sticky; top: 5rem; max-height: calc(100vh - 7rem); overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: .75rem; }
+.menu-preview > h2 { margin: 0 0 .5rem; font-size: .85rem; color: var(--text-sub); }
+.js .menu-preview .site-side { display: block; }
+.menu-save { position: sticky; bottom: 0; display: flex; gap: 1rem; align-items: center; padding: .75rem 0; background: var(--bg); border-top: 1px solid var(--line); }
+@media (max-width: 75rem) { .menu-panes { grid-template-columns: minmax(0, 1fr); } .menu-preview { position: static; max-height: none; } }
+@media (max-width: 40rem) { .menu-row { flex-wrap: wrap; margin-left: calc(var(--depth) * .7rem); padding-bottom: .5rem; } .menu-row input:first-of-type, .menu-row input:last-of-type { flex: 1 1 100%; } }
 
 /* 画像を選ぶ */
 .pick { display: flex; gap: .75rem; align-items: center; min-height: 5rem; border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem; background: var(--surface); }

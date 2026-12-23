@@ -1,6 +1,7 @@
 {{define "main"}}{{with .Data}}
 {{template "tabs" (tabs $.User .Slug "edit" .Exists)}}
 <h1 class="page-title">{{if .Exists}}編集{{else}}作成{{end}}: {{.Slug}}</h1>
+{{- if eq .Slug "Klados:Sidebar"}}<p class="notice">これは左メニューのページです。<a href="/special/menu">並べ替えや追加は、専用の画面でもできます</a>。</p>{{end}}
 {{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{- if .Message}}<p class="notice">{{.Message}} <a href="{{pageURL .Slug}}">ページを見る</a></p>{{end}}
 {{- if .Issues}}

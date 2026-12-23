@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"fmt"
 	"html/template"
 	"io"
 	"mime/multipart"
@@ -690,4 +691,94 @@ func TestUsersAndAccount(t *testing.T) {
 	expect(t, res, http.StatusSeeOther)
 	do(http.StatusOK, "action", "role", "name", "ed", "role", "admin")
 	do(http.StatusOK, "action", "remove", "name", "ed")
+}
+
+func TestMenuRoundTrip(t *testing.T) {
+	secs := []menuSection{
+		{Title: "規約 *と* #1", Level: 2, Items: []menuItem{
+			{Title: "外部 [新]", Target: "https://example.com/a_(b)?x=1&y=2"}, {Title: "beginner", Target: "beginner"},
+			{Title: "Life鯖Q&A", Target: "life-q-a", Depth: 0}, {Title: "- 案内 <b> `x` ==y== &amp; \\", Depth: 1}, {Title: "1. 深い", Target: "技/炎#節 1", Depth: 2},
+			{Title: "a|b [c]", Target: "life", Depth: 1}, {Title: "snake_case", Depth: 0}, {Title: "内部", Target: "/special/recent"},
+		}},
+		{Title: "空", Level: 3},
+	}
+	body, err := writeMenu(secs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := parseMenu(body)
+	if !ok {
+		t.Fatalf("cannot parse:\n%s", body)
+	}
+	secs[0].Items[0].Target = "https://example.com/a_%28b%29?x=1&y=2"
+	secs[0].Items[5].Target = "/wiki/life"
+	if a, b := fmt.Sprintf("%+v", got), fmt.Sprintf("%+v", secs); a != b {
+		t.Errorf("round trip\ngot  %s\nwant %s\n%s", a, b, body)
+	}
+	for _, it := range []menuItem{{}, {Title: "x", Target: "a|b"}, {Title: "x", Target: "https://"}, {Title: strings.Repeat("あ", 201)}} {
+		if _, err := menuLine(it); err == nil {
+			t.Errorf("%+v accepted", it)
+		}
+	}
+	if line, _ := menuLine(menuItem{Title: "x", Target: "javascript:alert(1)"}); strings.Contains(line, "(javascript") {
+		t.Errorf("script link: %s", line)
+	}
+}
+
+func TestMenuEditor(t *testing.T) {
+	admin, anon, svc := newTestServer(t)
+	ctx := context.Background()
+	res, _ := anon.get("/special/menu")
+	expect(t, res, http.StatusSeeOther)
+	res, _ = anon.post("/special/menu", url.Values{"menu": {"[]"}})
+	expect(t, res, http.StatusSeeOther)
+	admin.login()
+	post := func(code int, base int64, menu string) string {
+		t.Helper()
+		res, body := admin.post("/special/menu", url.Values{"menu": {menu}, "base_revision": {strconv.FormatInt(base, 10)}})
+		expect(t, res, code)
+		return body
+	}
+	post(http.StatusSeeOther, 0, `[{"title":"情報","items":[{"title":"公式","target":"https://example.com/"},{"title":"親","depth":3},{"title":"子","target":"index","depth":9}]}]`)
+	p, err := svc.Page(ctx, SidebarPage)
+	if err != nil || p.Source != newMenuHead+"## 情報\n\n- [公式](https://example.com/)\n  - 親\n    - [[index|子]]\n" {
+		t.Fatalf("source %v:\n%s", err, p.Source)
+	}
+	res, body := admin.get("/special/menu")
+	expect(t, res, http.StatusOK)
+	if !strings.Contains(body, "data-menu=") || !strings.Contains(body, "公式") {
+		t.Errorf("menu page:\n%s", body)
+	}
+	// 古い版からの保存は、一度断る
+	if body = post(http.StatusConflict, p.RevisionID+100, `[{"title":"書きかけ","items":[]}]`); !strings.Contains(body, "書きかけ") {
+		t.Error("conflict page lost the input")
+	}
+	if body = post(http.StatusUnprocessableEntity, p.RevisionID, `[{"title":"x","items":[{"title":"","target":""}]}]`); !strings.Contains(body, "名前の無い項目") {
+		t.Errorf("invalid item:\n%s", body)
+	}
+	res, body = admin.post("/special/menu", url.Values{"action": {"preview"}, "menu": {`[{"title":"見本","items":[{"title":"a"},{"title":"b","depth":1}]}]`}})
+	expect(t, res, http.StatusOK)
+	if !strings.Contains(body, "<details><summary>a") {
+		t.Errorf("preview: %s", body)
+	}
+	// frontmatter は残し、表せない書き方があれば編集させない
+	for src, visual := range map[string]bool{
+		"---\ntitle: 独自\n---\n## A\n- x\n\n- y\n    - [[z]]\n": true,
+		"## A\n段落\n": false, "- **太字**\n": false, "- a\n - b\n  - c\n": true, "- [ ] やること\n": false, "::toc\n": false, "- a\n\n      code\n": false,
+	} {
+		if _, err := svc.Save(ctx, wiki.SaveInput{Slug: SidebarPage, Source: src, UserName: "t"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, body = admin.get("/special/menu"); strings.Contains(body, "data-menu=") != visual {
+			t.Errorf("visual editing of %q: want %v", src, visual)
+		}
+	}
+	if _, err := svc.Save(ctx, wiki.SaveInput{Slug: SidebarPage, Source: "---\ntitle: 独自\n---\n- x\n", UserName: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = svc.Page(ctx, SidebarPage)
+	post(http.StatusSeeOther, p.RevisionID, `[{"title":"","items":[{"title":"y"}]}]`)
+	if p, _ = svc.Page(ctx, SidebarPage); !strings.HasPrefix(p.Source, "---\ntitle: 独自\n---\n") || !strings.HasSuffix(p.Source, "- y\n") {
+		t.Errorf("frontmatter:\n%s", p.Source)
+	}
 }

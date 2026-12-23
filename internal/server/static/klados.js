@@ -251,3 +251,189 @@ const klados = (() => {
   window.addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
   preview();
 })();
+
+// 左メニューの編集画面。項目は深さ付きの一列で持ち、深い項目は直前の浅い項目の中にあるとみなす
+(() => {
+  const form = document.querySelector("form.menu-editor");
+  if (!form) return;
+  const sections = JSON.parse(form.dataset.menu) || [];
+  for (const s of sections) s.items ||= [];
+  const list = form.querySelector(".menu-sections");
+  const view = form.querySelector(".menu-preview .side-tree");
+  const status = form.querySelector(".toolbar-status");
+  const titles = new Map(), slugs = new Set();
+  for (const o of form.querySelectorAll("#menu-pages option")) { slugs.add(o.value); titles.set(o.value, o.textContent); }
+  const byTitle = new Map([...titles].map(([slug, title]) => [title, slug]));
+  const maxDepth = 5;
+  let dirty = false, timer, drag = null;
+
+  function el(tag, props = {}, ...children) {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...children);
+    return e;
+  }
+  const mini = (text, label, onclick, disabled = false) => {
+    const b = el("button", { type: "button", className: "mini", textContent: text, title: label, onclick, disabled });
+    b.setAttribute("aria-label", label);
+    return b;
+  };
+  // i 番目の項目と、その中の項目の終わり
+  const end = (items, i) => { let j = i + 1; while (j < items.length && items[j].depth > items[i].depth) j++; return j; };
+  // 深さが飛ばないようにそろえる
+  const tidy = (items) => { let d = -1; for (const it of items) d = it.depth = Math.max(0, Math.min(it.depth, d + 1, maxDepth)); };
+
+  function changed(redraw = true) {
+    dirty = true;
+    if (redraw) draw();
+    clearTimeout(timer);
+    timer = setTimeout(preview, 400);
+  }
+  async function preview() {
+    const body = new URLSearchParams({ action: "preview", menu: JSON.stringify(sections) });
+    try {
+      const res = await fetch(form.action, { method: "POST", body });
+      const text = await res.text();
+      if (res.ok) view.innerHTML = text;
+      status.textContent = res.ok ? "" : text;
+    } catch { status.textContent = "見本を作れません。サーバーに接続できません"; }
+  }
+
+  function shift(items, i, by) {
+    const j = end(items, i);
+    for (let k = i; k < j; k++) items[k].depth += by;
+    tidy(items);
+    changed();
+  }
+  function moveItem(items, i, up) {
+    const block = items.slice(i, end(items, i)), d = items[i].depth;
+    let to;
+    if (up) {
+      to = i - 1;
+      while (to > 0 && items[to].depth > d) to--;
+      if (to < 0 || items[to].depth !== d) return;
+      items.splice(i, block.length);
+    } else {
+      const next = i + block.length;
+      if (next >= items.length || items[next].depth !== d) return;
+      to = end(items, next) - block.length;
+      items.splice(i, block.length);
+    }
+    items.splice(to, 0, ...block);
+    changed();
+  }
+
+  // ---- つかんで動かす（マウスでも指でも同じ） ----
+  function dropPlace(x, y) {
+    const row = document.elementFromPoint(x, y)?.closest(".menu-row, .menu-end");
+    return row && list.contains(row) ? row : null;
+  }
+  function startDrag(e, s, i) {
+    e.preventDefault();
+    drag = { s, i, n: end(sections[s].items, i) - i, over: null };
+    const rows = list.children[s].querySelectorAll(".menu-row");
+    for (let k = i; k < i + drag.n; k++) rows[k].classList.add("moving");
+    const move = (ev) => {
+      const over = dropPlace(ev.clientX, ev.clientY);
+      drag.over?.classList.remove("drop");
+      drag.over = over && !over.classList.contains("moving") ? over : null;
+      drag.over?.classList.add("drop");
+      if (ev.clientY < 90) scrollBy(0, -12);
+      if (ev.clientY > innerHeight - 70) scrollBy(0, 12);
+    };
+    const finish = (ev) => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", finish);
+      removeEventListener("pointercancel", finish);
+      const d = drag;
+      drag = null;
+      if (ev.type === "pointercancel" || !d.over) { draw(); return; }
+      const ts = +d.over.dataset.s;
+      let ti = +d.over.dataset.i;
+      const from = sections[d.s].items, to = sections[ts].items;
+      const depth = to[ti]?.depth ?? 0;
+      const block = from.splice(d.i, d.n);
+      if (ts === d.s && ti > d.i) ti -= d.n;
+      const by = depth - block[0].depth;
+      for (const it of block) it.depth += by;
+      to.splice(ti, 0, ...block);
+      tidy(from);
+      tidy(to);
+      changed();
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", finish);
+    addEventListener("pointercancel", finish);
+  }
+
+  function drawRow(s, i) {
+    const items = sections[s].items, it = items[i];
+    const title = el("input", { type: "text", value: it.title, placeholder: "名前", maxLength: 200, autocomplete: "off" });
+    const target = el("input", { type: "text", value: it.target, placeholder: "ページ名か https://…（空なら文字だけ）", autocomplete: "off" });
+    title.setAttribute("aria-label", "名前");
+    target.setAttribute("aria-label", "リンク先");
+    target.setAttribute("list", "menu-pages");
+    for (const x of [title, target]) x.setAttribute("data-1p-ignore", "");
+    title.addEventListener("input", () => { it.title = title.value; changed(false); });
+    target.addEventListener("input", () => { it.target = target.value; changed(false); });
+    target.addEventListener("change", () => {
+      const v = target.value.trim();
+      if (!slugs.has(v) && byTitle.has(v)) it.target = target.value = byTitle.get(v); // 題で書かれたら、ページ名に直す
+      if (!it.title && titles.has(it.target)) it.title = title.value = titles.get(it.target);
+      changed(false);
+    });
+    const grip = el("span", { className: "menu-grip", textContent: "⠿", title: "つかんで動かす" });
+    grip.addEventListener("pointerdown", (e) => startDrag(e, s, i));
+    const row = el("div", { className: "menu-row" }, grip, title, target,
+      mini("↑", "上へ", () => moveItem(items, i, true)),
+      mini("↓", "下へ", () => moveItem(items, i, false)),
+      mini("←", "外に出す", () => shift(items, i, -1), it.depth === 0),
+      mini("→", "上の項目の中に入れる", () => shift(items, i, 1), i === 0 || it.depth > items[i - 1].depth || it.depth >= maxDepth),
+      mini("＋", "この中に項目を加える", () => { items.splice(end(items, i), 0, { title: "", target: "", depth: it.depth + 1 }); tidy(items); changed(); focusRow(s, end(items, i) - 1); }, it.depth >= maxDepth),
+      mini("✕", "消す", () => {
+        const n = end(items, i) - i;
+        if (n > 1 && !confirm(`「${it.title}」と、その中の ${n - 1} 個の項目を消しますか？`)) return;
+        items.splice(i, n);
+        changed();
+      }));
+    row.style.setProperty("--depth", it.depth);
+    row.dataset.s = s;
+    row.dataset.i = i;
+    return row;
+  }
+  function focusRow(s, i) { list.children[s].querySelectorAll(".menu-row")[i]?.querySelector("input").focus(); }
+
+  function drawSection(s) {
+    const sec = sections[s];
+    const name = el("input", { type: "text", value: sec.title, placeholder: "セクションの名前", maxLength: 200, autocomplete: "off" });
+    name.setAttribute("aria-label", "セクションの名前");
+    name.addEventListener("input", () => { sec.title = name.value; changed(false); });
+    const swap = (a, b) => { [sections[a], sections[b]] = [sections[b], sections[a]]; changed(); };
+    const last = el("div", { className: "menu-end" });
+    last.dataset.s = s;
+    last.dataset.i = sec.items.length;
+    return el("section", { className: "menu-section" },
+      el("div", { className: "menu-section-head" }, name,
+        mini("↑", "セクションを上へ", () => swap(s, s - 1), s === 0),
+        mini("↓", "セクションを下へ", () => swap(s, s + 1), s === sections.length - 1),
+        mini("✕", "セクションを消す", () => {
+          if (sec.items.length && !confirm(`「${sec.title}」と、その中の ${sec.items.length} 個の項目を消しますか？`)) return;
+          sections.splice(s, 1);
+          changed();
+        })),
+      ...sec.items.map((_, i) => drawRow(s, i)), last,
+      el("button", { type: "button", className: "mini", textContent: "＋ 項目を加える", onclick: () => { sec.items.push({ title: "", target: "", depth: 0 }); changed(); focusRow(s, sec.items.length - 1); } }));
+  }
+  function draw() { list.replaceChildren(...sections.map((_, s) => drawSection(s))); }
+
+  form.querySelector("[data-menu-add]").addEventListener("click", () => {
+    sections.push({ title: "", level: 2, items: [] });
+    changed();
+    list.lastElementChild.querySelector("input").focus();
+  });
+  form.addEventListener("submit", () => { form.elements.menu.value = JSON.stringify(sections); dirty = false; });
+  // 入力欄で Enter を押しただけで保存されないようにする
+  form.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("input")) e.preventDefault(); });
+  window.addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
+  draw();
+  preview();
+})();

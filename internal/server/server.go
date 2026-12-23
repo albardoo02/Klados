@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"io/fs"
@@ -103,6 +104,10 @@ func New(svc *wiki.Service, opts Options) (*Server, error) {
 		return pageTabs{User: u, Slug: slug, Active: active, Exists: exists}
 	}
 	funcs["crumbs"] = crumbs
+	funcs["json"] = func(v any) (string, error) {
+		b, err := json.Marshal(v)
+		return string(b), err
+	}
 	funcs["newHook"] = func() wiki.Webhook { return wiki.Webhook{Format: "discord", OnPublish: true, OnUpdate: true} }
 	names, err := fs.Glob(templateFS, "templates/*.html")
 	if err != nil {
@@ -168,6 +173,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /special/settings", s.admin(s.settingsSave))
 	mux.HandleFunc("GET /special/users", s.admin(s.users))
 	mux.HandleFunc("POST /special/users", s.admin(s.usersPost))
+	mux.HandleFunc("GET /special/menu", s.editor(s.menuForm))
+	mux.HandleFunc("POST /special/menu", s.editor(s.menuSave))
 	mux.HandleFunc("GET /special/logins", s.admin(s.loginSettings))
 	mux.HandleFunc("POST /special/logins", s.admin(s.loginSettingsPost))
 	mux.HandleFunc("GET /special/webhooks", s.admin(s.webhooks))
