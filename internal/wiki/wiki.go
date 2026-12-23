@@ -39,8 +39,11 @@ type Page struct {
 	RedirectTo string
 	RevisionID int64
 	Categories []string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	Type       string // 記事なら TypePost、普通のページなら空
+	// PublishAt は公開する時刻。ゼロなら指定なし（公開してよいかは Public で確かめる）
+	PublishAt time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Service は Wiki の操作の入口
@@ -60,6 +63,7 @@ type Service struct {
 func New(db *sql.DB, mediaDir string) *Service {
 	s := &Service{db: db, media: mediaDir, now: func() time.Time { return time.Now().UTC() }, log: slog.Default(), fetch: newFetchClient()}
 	s.renderer = render.New(render.Options{})
+	s.renderer.Register(postsBlock)
 	return s
 }
 
@@ -75,11 +79,14 @@ func parseTime(s string) time.Time {
 
 // meta はページ先頭の frontmatter のうち Wiki が使う部分
 type meta struct {
-	Title      string
-	Draft      bool
-	Position   int
-	Categories []string
-	Redirect   string
+	Title       string
+	Draft       bool
+	Position    int
+	Categories  []string
+	Redirect    string
+	Type        string
+	Description string
+	Date        time.Time
 }
 
 func parseMeta(fm string) (meta, error) {
@@ -104,6 +111,26 @@ func parseMeta(fm string) (meta, error) {
 	}
 	if v, ok := raw["redirect"].(string); ok {
 		m.Redirect = strings.TrimSpace(v)
+	}
+	if v, ok := raw["type"].(string); ok {
+		m.Type = strings.ToLower(strings.TrimSpace(v))
+	}
+	if v, ok := raw["description"].(string); ok {
+		m.Description = strings.Join(strings.Fields(v), " ")
+	}
+	if raw["date"] != nil {
+		// YAML の日時は時差なしだと UTC になるので、書かれた文字のまま読む
+		var d struct {
+			Date yaml.Node `yaml:"date"`
+		}
+		if err := yaml.Unmarshal([]byte(body), &d); err != nil {
+			return m, fmt.Errorf("frontmatter を読めません: %w", err)
+		}
+		t, err := parseDate(d.Date.Value)
+		if err != nil {
+			return m, err // 誤った日時を無視すると、予約のつもりの記事がすぐ公開されてしまう
+		}
+		m.Date = t
 	}
 	switch v := raw["categories"].(type) {
 	case string:
@@ -162,9 +189,10 @@ func getPage(ctx context.Context, q querier, slug string) (*Page, error) {
 	p := &Page{}
 	var redirect sql.NullString
 	var rev sql.NullInt64
+	var publish int64
 	var created, updated string
-	err := q.QueryRowContext(ctx, `SELECT id, slug, title, source, html, draft, position, redirect_to, revision_id, created_at, updated_at
-		FROM pages WHERE slug = ?`, slug).Scan(&p.ID, &p.Slug, &p.Title, &p.Source, &p.HTML, &p.Draft, &p.Position, &redirect, &rev, &created, &updated)
+	err := q.QueryRowContext(ctx, `SELECT id, slug, title, source, html, draft, position, redirect_to, revision_id, type, publish_at, created_at, updated_at
+		FROM pages WHERE slug = ?`, slug).Scan(&p.ID, &p.Slug, &p.Title, &p.Source, &p.HTML, &p.Draft, &p.Position, &redirect, &rev, &p.Type, &publish, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -172,7 +200,7 @@ func getPage(ctx context.Context, q querier, slug string) (*Page, error) {
 		return nil, err
 	}
 	p.RedirectTo, p.RevisionID = redirect.String, rev.Int64
-	p.CreatedAt, p.UpdatedAt = parseTime(created), parseTime(updated)
+	p.CreatedAt, p.UpdatedAt, p.PublishAt = parseTime(created), parseTime(updated), fromUnix(publish)
 	rows, err := q.QueryContext(ctx, `SELECT name FROM page_categories WHERE page_id = ? ORDER BY name`, p.ID)
 	if err != nil {
 		return nil, err
@@ -268,20 +296,21 @@ func (s *Service) Save(ctx context.Context, in SaveInput) (*SaveResult, error) {
 		issues = append(issues, markup.Issue{Line: 1, Message: "redirect の転送先が正しくありません"})
 	}
 	ts := at.UTC().Format(timeFormat)
+	publish := publishAt(m, cur, at)
 
 	var pageID int64
 	created := cur == nil
 	if created {
-		r, err := tx.ExecContext(ctx, `INSERT INTO pages (slug, title, source, html, draft, position, redirect_to, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, slug, title, source, string(res.HTML), m.Draft, m.Position, redirect, ts, ts)
+		r, err := tx.ExecContext(ctx, `INSERT INTO pages (slug, title, source, html, draft, position, redirect_to, type, description, publish_at, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, slug, title, source, string(res.HTML), m.Draft, m.Position, redirect, m.Type, m.Description, publish, ts, ts)
 		if err != nil {
 			return nil, err
 		}
 		pageID, _ = r.LastInsertId()
 	} else {
 		pageID = cur.ID
-		if _, err := tx.ExecContext(ctx, `UPDATE pages SET title = ?, source = ?, html = ?, draft = ?, position = ?, redirect_to = ?, updated_at = ?
-			WHERE id = ?`, title, source, string(res.HTML), m.Draft, m.Position, redirect, ts, pageID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE pages SET title = ?, source = ?, html = ?, draft = ?, position = ?, redirect_to = ?, type = ?, description = ?, publish_at = ?, updated_at = ?
+			WHERE id = ?`, title, source, string(res.HTML), m.Draft, m.Position, redirect, m.Type, m.Description, publish, ts, pageID); err != nil {
 			return nil, err
 		}
 	}
@@ -400,7 +429,12 @@ func (s *Service) Preview(ctx context.Context, source string) (template.HTML, []
 		issues = append(issues, markup.Issue{Line: 1, Message: err.Error()})
 	}
 	res := s.renderer.RenderWith(doc, &links{ctx: ctx, q: s.db, cache: map[string]bool{}})
-	return res.HTML, append(issues, res.Issues...)
+	out, err := s.Expand(ctx, res.HTML)
+	if err != nil {
+		s.log.Error("プレビューの記事一覧を作れません", "err", err)
+		out = res.HTML
+	}
+	return out, append(issues, res.Issues...)
 }
 
 // Move はページの名前を変え、元の名前には転送用のページを残す

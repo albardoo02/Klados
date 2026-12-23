@@ -42,8 +42,14 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, wiki.URL(page.RedirectTo)+"?from="+url.QueryEscape(slug), http.StatusFound)
 		return
 	}
-	if page != nil && page.Draft && user == nil {
+	if page != nil && !page.Public() && user == nil {
 		page = nil
+	}
+	if page != nil {
+		if page.HTML, err = s.svc.Expand(ctx, page.HTML); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 	}
 	d.Page = page
 	if from := r.URL.Query().Get("from"); from != "" {
@@ -90,6 +96,16 @@ type editData struct {
 
 const newPageTemplate = "---\ntitle: %s\n---\n\n"
 
+const newPostTemplate = `---
+title: %s
+type: post
+draft: true  # この行を消して保存すると公開されます
+# date: 2026-01-31 09:00  # 先頭の # を消すと、この日時に公開されます
+categories: []
+---
+
+`
+
 func (s *Server) editForm(w http.ResponseWriter, r *http.Request) {
 	slug, ok := s.slugParam(w, r, "/edit/")
 	if !ok {
@@ -109,6 +125,9 @@ func (s *Server) editForm(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.fail(w, r, err)
 		return
+	}
+	if !d.Exists && r.URL.Query().Get("type") == wiki.TypePost {
+		d.Source = strings.Replace(newPostTemplate, "%s", yamlQuote(defaultTitle(slug)), 1)
 	}
 	s.render(w, r, http.StatusOK, "edit", "編集: "+slug, d)
 }
@@ -196,7 +215,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if page.Draft && userFrom(r) == nil {
+	if !page.Public() && userFrom(r) == nil {
 		s.fail(w, r, wiki.ErrNotFound)
 		return
 	}
@@ -221,7 +240,7 @@ func (s *Server) revisionParam(w http.ResponseWriter, r *http.Request, key strin
 	}
 	// 下書きの履歴はログインしている人だけに見せる
 	if userFrom(r) == nil {
-		if p, err := s.svc.Page(r.Context(), rev.Slug); err != nil || p.Draft {
+		if p, err := s.svc.Page(r.Context(), rev.Slug); err != nil || !p.Public() {
 			s.fail(w, r, wiki.ErrNotFound)
 			return nil, false
 		}
@@ -430,7 +449,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	d := searchData{Query: q}
 	if q != "" {
 		if slug, err := wiki.NormalizeSlug(q); err == nil {
-			if _, err := s.svc.Page(r.Context(), slug); err == nil {
+			if p, err := s.svc.Page(r.Context(), slug); err == nil && (p.Public() || userFrom(r) != nil) {
 				if r.URL.Query().Get("go") == "1" {
 					http.Redirect(w, r, wiki.URL(slug), http.StatusFound)
 					return

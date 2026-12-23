@@ -36,7 +36,8 @@ func (s *Server) provider(name string) AuthProvider {
 	return nil
 }
 
-func (s *Server) callbackURL(r *http.Request, name string) string {
+// baseURL は外から見たサイトの URL を返す（末尾の / なし）
+func (s *Server) baseURL(r *http.Request) string {
 	base := strings.TrimSuffix(s.opts.BaseURL, "/")
 	if base == "" {
 		scheme := "http"
@@ -45,7 +46,11 @@ func (s *Server) callbackURL(r *http.Request, name string) string {
 		}
 		base = scheme + "://" + r.Host
 	}
-	return base + "/auth/" + name + "/callback"
+	return base
+}
+
+func (s *Server) callbackURL(r *http.Request, name string) string {
+	return s.baseURL(r) + "/auth/" + name + "/callback"
 }
 
 func (s *Server) authStart(w http.ResponseWriter, r *http.Request) {

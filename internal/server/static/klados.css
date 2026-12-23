@@ -160,3 +160,10 @@ mark { background: color-mix(in srgb, var(--c-yellow) 35%, transparent); color: 
   table.list { display: block; overflow-x: auto; }
   table.list th, table.list td { min-width: 4.5em; }
 }
+
+/* 記事の一覧 */
+.k-posts { list-style: none; padding: 0; }
+.k-posts li { padding: var(--space-sm) 0; border-bottom: 1px solid var(--line); }
+.k-posts time { color: var(--text-sub); font-size: .88rem; margin-right: .5rem; }
+.k-posts p { margin: .2rem 0 0; color: var(--text-sub); font-size: .93rem; }
+.pager { display: flex; gap: var(--space-md); }

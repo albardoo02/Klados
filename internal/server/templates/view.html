@@ -10,6 +10,8 @@
 {{- if .RedirectFrom}}<p class="notice">（<a href="{{pageURL .RedirectFrom}}?redirect=no">{{.RedirectFrom}}</a> から転送）</p>{{end}}
 {{- if .Page}}
 {{- if .Page.Draft}}<p class="notice">このページは下書きです。ログインしている人だけが見られます。</p>{{end}}
+{{- if .Page.Scheduled}}<p class="notice">このページは {{date .Page.PublishAt}} に公開されます。それまではログインしている人だけが見られます。</p>{{end}}
+{{- if and .Page.IsPost .Page.Public}}<p class="meta"><time datetime="{{day .Page.PublishAt}}">{{day .Page.PublishAt}}</time></p>{{end}}
 {{- if .Page.RedirectTo}}<p class="notice">このページは <a href="{{pageURL .Page.RedirectTo}}">{{.Page.RedirectTo}}</a> へ転送します。</p>{{end}}
 <article class="content">
 {{.Page.HTML}}
@@ -22,7 +24,7 @@
 <section class="category-members">
   <h2>カテゴリ「{{.Category}}」のページ</h2>
   {{- if .Members}}
-  <ul class="columns-list">{{range .Members}}<li><a href="{{pageURL .Slug}}">{{.Title}}</a>{{if .Draft}} <small>（下書き）</small>{{end}}</li>{{end}}</ul>
+  <ul class="columns-list">{{range .Members}}<li><a href="{{pageURL .Slug}}">{{.Title}}</a>{{with .State}} <small>（{{.}}）</small>{{end}}</li>{{end}}</ul>
   {{- else}}<p>このカテゴリのページはまだありません。</p>{{end}}
 </section>
 {{- end}}

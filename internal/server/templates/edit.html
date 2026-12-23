@@ -22,7 +22,8 @@
   <details class="help"><summary>書き方</summary>
     <ul>
       <li>本文は Markdown です。<code>[[ページ名]]</code> <code>[[ページ名|表示名]]</code> で Wiki リンク、<code>==強調==</code> でマーカー。</li>
-      <li>カテゴリは先頭の <code>categories: [名前]</code> で付けます。<code>draft: true</code> で下書きになります。</li>
+      <li>カテゴリは先頭の <code>categories: [名前]</code> で付けます。<code>draft: true</code> で下書きになります。<code>date: 2026-01-31 09:00</code> で、その日時まで公開しません。</li>
+      <li><code>type: post</code> で記事になり、<code>::posts{limit="5"}</code> の一覧と RSS に載ります。</li>
       <li>ブロック: <code>::image[説明]{src="media/名前"}</code>、<code>:::note{type="warning"}</code> … <code>:::</code>、<code>:::details[見出し]</code> … <code>:::</code>、<code>::toc</code></li>
       <li>文字の色: <code>:span[文字]{color="red"}</code>。画像は <a href="/special/media" target="_blank">メディア</a> からアップロードできます。</li>
     </ul>

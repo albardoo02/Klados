@@ -1,6 +1,6 @@
 {{define "main"}}
 <h1>{{.Title}}</h1>
 <ul class="columns-list">
-{{- range .Data}}<li><a href="{{pageURL .Slug}}">{{.Slug}}</a>{{if .Draft}} <small>（下書き）</small>{{end}}</li>{{end}}
+{{- range .Data}}<li><a href="{{pageURL .Slug}}">{{.Slug}}</a>{{with .State}} <small>（{{.}}）</small>{{end}}</li>{{end}}
 </ul>
 {{end}}

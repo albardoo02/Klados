@@ -1,0 +1,21 @@
+{{define "main"}}{{with .Data}}
+<div class="page-head">
+  <h1>{{$.Title}}</h1>
+  <nav class="page-tabs"><a href="/feed.xml{{if .Category}}?category={{.Category}}{{end}}">RSS</a></nav>
+</div>
+{{- if $.User}}
+<form class="form inline" action="/special/new-post" method="get">
+  <input type="text" name="name" required placeholder="記事の名前（URL になります）" aria-label="記事の名前">
+  <button type="submit">記事を書く</button>
+</form>
+{{- end}}
+{{- if .Posts}}
+<ul class="k-posts">
+  {{- range .Posts}}
+  <li><time datetime="{{day .PublishAt}}">{{day .PublishAt}}</time> <a href="{{pageURL .Slug}}">{{.Title}}</a>{{with .State}} <small>（{{.}}）</small>{{end}}
+    {{- if .Excerpt}}<p>{{.Excerpt}}</p>{{end}}</li>
+  {{- end}}
+</ul>
+{{- else}}<p>記事はまだありません。</p>{{end}}
+<p class="pager">{{if .Prev}}<a href="{{.Prev}}">← 新しい記事</a>{{end}} {{if .Next}}<a href="{{.Next}}">古い記事 →</a>{{end}}</p>
+{{end}}{{end}}

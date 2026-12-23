@@ -136,8 +136,9 @@ func (s *Service) Restore(ctx context.Context, id int64, user *User) (string, er
 		m.Title = defaultTitle(slug)
 	}
 	redirect, _ := redirectTarget(m, slug)
-	r, err := tx.ExecContext(ctx, `INSERT INTO pages (slug, title, source, html, draft, position, redirect_to, created_at, updated_at)
-		VALUES (?, ?, ?, '', ?, ?, ?, ?, ?)`, slug, m.Title, source, m.Draft, m.Position, redirect, created, updated)
+	r, err := tx.ExecContext(ctx, `INSERT INTO pages (slug, title, source, html, draft, position, redirect_to, type, description, publish_at, created_at, updated_at)
+		VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)`, slug, m.Title, source, m.Draft, m.Position, redirect, m.Type, m.Description,
+		publishAt(m, nil, parseTime(created)), created, updated)
 	if err != nil {
 		return "", err
 	}

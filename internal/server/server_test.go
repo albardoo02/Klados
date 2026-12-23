@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/albardoo02/klados/internal/db"
 	"github.com/albardoo02/klados/internal/wiki"
@@ -413,5 +415,86 @@ func TestExternalImagesPage(t *testing.T) {
 	expect(t, res, http.StatusOK)
 	if !strings.Contains(body, "公開されていないアドレス") {
 		t.Errorf("result:\n%s", body)
+	}
+}
+
+func TestPosts(t *testing.T) {
+	admin, anon, svc := newTestServerWith(t, Options{SiteTitle: "広報 & 告知", BaseURL: "https://example.com/"})
+	ctx := context.Background()
+	save := func(slug, src string) *wiki.Page {
+		t.Helper()
+		res, err := svc.Save(ctx, wiki.SaveInput{Slug: slug, Source: src, UserName: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Page
+	}
+	save("index", "::posts{category=\"告知\" limit=\"2\"}\n")
+	if _, body := anon.get("/wiki/index"); !strings.Contains(body, "記事はまだありません") || strings.Contains(body, "/special/posts") || strings.Contains(body, "feed.xml") {
+		t.Errorf("wiki without posts:\n%s", body)
+	}
+
+	soon := time.Now().Add(2 * time.Second)
+	save("古い", "---\ntype: post\ntitle: 古い記事\ndate: 2020-01-02 03:04\ncategories: [告知]\n---\n本文です <b>太字</b>\n")
+	save("新しい", "---\ntype: post\ntitle: <新しい>記事\ndate: 2021-01-02\ndescription: 要約 & 説明\ncategories: [告知]\n---\nx\n")
+	save("別", "---\ntype: post\ntitle: 別カテゴリ\ndate: 2022-01-02\n---\nx\n")
+	save("下書き", "---\ntype: post\ntitle: 秘密の下書き\ndraft: true\ncategories: [告知]\n---\nx\n")
+	booked := save("予約", "---\ntype: post\ntitle: 秘密の予約\ndate: "+soon.Format(time.RFC3339)+"\ncategories: [告知]\n---\n[[index]] 内緒の話\n")
+	if booked.Public() || !booked.Scheduled() {
+		t.Fatalf("booked = %+v", booked)
+	}
+
+	// 予約の時刻の前は、どこからも見えない
+	id := strconv.FormatInt(booked.RevisionID, 10)
+	for _, p := range []string{wiki.URL("予約"), "/history/" + url.PathEscape("予約"), "/revision/" + id, "/diff/" + id} {
+		res, body := anon.get(p)
+		if res.StatusCode != http.StatusNotFound || strings.Contains(body, "秘密") {
+			t.Errorf("%s: %d", p, res.StatusCode)
+		}
+	}
+	for _, p := range []string{"/wiki/index", "/wiki/Category:" + url.PathEscape("告知"), "/special/recent", "/special/all", "/special/posts", "/feed.xml",
+		"/special/search?q=" + url.QueryEscape("内緒の話"), "/special/search?q=" + url.QueryEscape("予約")} {
+		if _, body := anon.get(p); strings.Contains(body, "秘密") || strings.Contains(body, wiki.URL("予約")) {
+			t.Errorf("%s leaks a scheduled post:\n%s", p, body)
+		}
+	}
+	_, body := anon.get("/wiki/index")
+	if n, o := strings.Index(body, "&lt;新しい&gt;記事"), strings.Index(body, "古い記事"); n < 0 || o < n || strings.Contains(body, "別カテゴリ") || !strings.Contains(body, "要約 &amp; 説明") {
+		t.Errorf("posts block:\n%s", body)
+	}
+	res, body := anon.get("/feed.xml")
+	expect(t, res, http.StatusOK)
+	var feed struct {
+		Items []struct {
+			Title string `xml:"title"`
+			Link  string `xml:"link"`
+		} `xml:"channel>item"`
+	}
+	if err := xml.Unmarshal([]byte(body), &feed); err != nil || len(feed.Items) != 3 || feed.Items[1].Title != "<新しい>記事" || feed.Items[1].Link != "https://example.com"+wiki.URL("新しい") {
+		t.Errorf("feed %v: %+v\n%s", err, feed, body)
+	}
+
+	admin.login()
+	if _, body := admin.get("/special/posts"); !strings.Contains(body, "（予約）") || !strings.Contains(body, "（下書き）") {
+		t.Errorf("editors cannot see scheduled posts:\n%s", body)
+	}
+	res, _ = admin.get("/special/new-post?name=" + url.QueryEscape("お知らせ/初回"))
+	expect(t, res, http.StatusSeeOther)
+	if _, body = admin.get(res.Header.Get("Location")); !strings.Contains(body, "type: post") || !strings.Contains(body, "draft: true") {
+		t.Errorf("new post template:\n%s", body)
+	}
+	// 読めない日時は、公開してしまわずに保存を断る
+	res, body = admin.post("/edit/x", url.Values{"source": {"---\ntype: post\ndate: 来週\n---\nx\n"}})
+	expect(t, res, http.StatusUnprocessableEntity)
+	if !strings.Contains(body, "date は") {
+		t.Errorf("bad date:\n%s", body)
+	}
+
+	// 時刻が来れば、何もしなくても公開される
+	time.Sleep(time.Until(soon) + 1100*time.Millisecond)
+	res, _ = anon.get(wiki.URL("予約"))
+	expect(t, res, http.StatusOK)
+	if _, body := anon.get("/wiki/index"); !strings.Contains(body, "秘密の予約") {
+		t.Errorf("post did not appear:\n%s", body)
 	}
 }

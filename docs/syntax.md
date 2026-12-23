@@ -17,6 +17,9 @@ Klados のページは frontmatter 付きの Markdown ファイルです。
 title: ページの題
 slug: Skills/hoge      # 省略時はファイルのパス
 draft: true            # 省略時は公開
+date: 2026-01-31 09:00 # この日時まで公開しない（時差を書かなければサーバーの時刻）
+type: post             # 記事にする。省略時は普通のページ
+description: 要約      # 記事の一覧と RSS に出す文。省略時は本文の先頭
 position: 3            # 並び順
 categories: [魔法, 攻撃]
 created: "2026-01-02T03:04:05Z"
@@ -57,7 +60,7 @@ updated: "2026-02-03T04:05:06Z"
 
 :::::
 
-::posts{type="news" limit="5"}
+::posts{category="お知らせ" limit="5"}
 ```
 
 ## 組み込みのブロック
@@ -74,6 +77,7 @@ updated: "2026-02-03T04:05:06Z"
 | `spacer` | リーフ | `size`（sm / md / lg） |
 | `button` | リーフ | `href`（必須）、`style`（primary / secondary）。ラベルは文字 |
 | `embed` | リーフ | `src`（YouTube の URL のみ）。ラベルは題 |
+| `posts` | リーフ | `category`、`limit`（1〜50、既定 5）。公開中の記事を新しい順に並べる |
 | `span` | テキスト | `color`、`bg`、`underline`。ラベルの中では太字やリンクも使える |
 
 ## リンクとメディア

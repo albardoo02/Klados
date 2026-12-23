@@ -67,6 +67,7 @@ func New(svc *wiki.Service, opts Options) (*Server, error) {
 		"actionURL": actionURL,
 		"esc":       url.PathEscape,
 		"date":      func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
+		"day":       func(t time.Time) string { return t.Local().Format("2006-01-02") },
 		"delta": func(n int) string {
 			if n > 0 {
 				return "+" + strconv.Itoa(n)
@@ -122,6 +123,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /special/trash", s.admin(s.trash))
 	mux.HandleFunc("POST /special/trash/{id}/restore", s.admin(s.restore))
 	mux.HandleFunc("POST /special/trash/{id}/purge", s.admin(s.purge))
+
+	mux.HandleFunc("GET /special/posts", s.posts)
+	mux.HandleFunc("GET /special/new-post", s.editor(s.newPost))
+	mux.HandleFunc("GET /feed.xml", s.feed)
 
 	mux.HandleFunc("GET /special/recent", s.recent)
 	mux.HandleFunc("GET /special/all", s.all)
@@ -224,6 +229,7 @@ type pageData struct {
 	Sidebar   template.HTML
 	Query     string
 	Locked    bool // 非公開のサイトをログインせずに見ている（メニューなどを出さない）
+	HasPosts  bool // 公開中の記事がある（記事の一覧と RSS への入口を出す）
 	Data      any
 }
 
@@ -236,7 +242,16 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	pd := pageData{SiteTitle: s.opts.SiteTitle, Title: title, User: userFrom(r), Data: data, Query: r.URL.Query().Get("q")}
 	pd.Locked = s.opts.Private && pd.User == nil
 	if side, err := s.svc.Page(r.Context(), SidebarPage); err == nil && !pd.Locked {
-		pd.Sidebar = side.HTML
+		if pd.Sidebar, err = s.svc.Expand(r.Context(), side.HTML); err != nil {
+			s.opts.Logger.Error("サイドバーを表示できません", "err", err)
+		}
+	}
+	if !pd.Locked {
+		posts, err := s.svc.Posts(r.Context(), wiki.PostQuery{Limit: 1})
+		if err != nil {
+			s.opts.Logger.Error("記事を調べられません", "err", err)
+		}
+		pd.HasPosts = len(posts) > 0
 	}
 	var b strings.Builder
 	if err := t.Execute(&b, pd); err != nil {

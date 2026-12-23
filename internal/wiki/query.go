@@ -11,6 +11,7 @@ type PageRef struct {
 	Slug      string
 	Title     string
 	Draft     bool
+	PublishAt time.Time // 公開する時刻。ゼロなら指定なし
 	UpdatedAt time.Time
 	Snippet   string // 検索結果の抜粋（HTML エスケープ済みではない）
 }
@@ -25,10 +26,11 @@ func (s *Service) pageRefs(ctx context.Context, query string, args ...any) ([]Pa
 	for rows.Next() {
 		var p PageRef
 		var updated string
-		if err := rows.Scan(&p.Slug, &p.Title, &p.Draft, &updated); err != nil {
+		var publish int64
+		if err := rows.Scan(&p.Slug, &p.Title, &p.Draft, &publish, &updated); err != nil {
 			return nil, err
 		}
-		p.UpdatedAt = parseTime(updated)
+		p.UpdatedAt, p.PublishAt = parseTime(updated), fromUnix(publish)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -36,14 +38,14 @@ func (s *Service) pageRefs(ctx context.Context, query string, args ...any) ([]Pa
 
 // Backlinks は slug へリンクしているページを返す
 func (s *Service) Backlinks(ctx context.Context, slug string, withDrafts bool) ([]PageRef, error) {
-	return s.pageRefs(ctx, `SELECT p.slug, p.title, p.draft, p.updated_at FROM pages p JOIN links l ON l.from_id = p.id
-		WHERE l.to_slug = ? AND (p.draft = 0 OR ?) AND p.redirect_to IS NULL AND p.slug NOT LIKE 'Klados:%' ORDER BY p.slug`, slug, withDrafts)
+	return s.pageRefs(ctx, `SELECT p.slug, p.title, p.draft, p.publish_at, p.updated_at FROM pages p JOIN links l ON l.from_id = p.id
+		WHERE l.to_slug = ? AND (`+visible+` OR ?) AND p.redirect_to IS NULL AND p.slug NOT LIKE 'Klados:%' ORDER BY p.slug`, slug, withDrafts)
 }
 
 // CategoryMembers はカテゴリに属するページを返す（並び順は position、次に名前）
 func (s *Service) CategoryMembers(ctx context.Context, name string, withDrafts bool) ([]PageRef, error) {
-	return s.pageRefs(ctx, `SELECT p.slug, p.title, p.draft, p.updated_at FROM pages p JOIN page_categories c ON c.page_id = p.id
-		WHERE c.name = ? AND (p.draft = 0 OR ?) ORDER BY p.position, p.slug`, name, withDrafts)
+	return s.pageRefs(ctx, `SELECT p.slug, p.title, p.draft, p.publish_at, p.updated_at FROM pages p JOIN page_categories c ON c.page_id = p.id
+		WHERE c.name = ? AND (`+visible+` OR ?) ORDER BY p.position, p.slug`, name, withDrafts)
 }
 
 // Category はカテゴリ名とページ数
@@ -55,7 +57,7 @@ type Category struct {
 // Categories はカテゴリの一覧を返す
 func (s *Service) Categories(ctx context.Context) ([]Category, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT c.name, count(*) FROM page_categories c JOIN pages p ON p.id = c.page_id
-		WHERE p.draft = 0 GROUP BY c.name ORDER BY c.name`)
+		WHERE `+visible+` GROUP BY c.name ORDER BY c.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -73,8 +75,8 @@ func (s *Service) Categories(ctx context.Context) ([]Category, error) {
 
 // AllPages はすべてのページを名前順に返す（転送用のページは除く）
 func (s *Service) AllPages(ctx context.Context, withDrafts bool) ([]PageRef, error) {
-	return s.pageRefs(ctx, `SELECT slug, title, draft, updated_at FROM pages
-		WHERE redirect_to IS NULL AND (draft = 0 OR ?) ORDER BY slug`, withDrafts)
+	return s.pageRefs(ctx, `SELECT p.slug, p.title, p.draft, p.publish_at, p.updated_at FROM pages p
+		WHERE p.redirect_to IS NULL AND (`+visible+` OR ?) ORDER BY p.slug`, withDrafts)
 }
 
 // WantedPages はリンクされているのに存在しないページ名を返す
@@ -119,7 +121,7 @@ func (s *Service) Search(ctx context.Context, q string, withDrafts bool, limit i
 	if len(fts) > 0 {
 		snippet = `snippet(pages_fts, 1, '', '', '…', 16)`
 	}
-	query := `SELECT p.slug, p.title, p.draft, p.updated_at, ` + snippet + ` FROM pages_fts f JOIN pages p ON p.id = f.rowid WHERE p.redirect_to IS NULL AND (p.draft = 0 OR ?)`
+	query := `SELECT p.slug, p.title, p.draft, p.publish_at, p.updated_at, ` + snippet + ` FROM pages_fts f JOIN pages p ON p.id = f.rowid WHERE p.redirect_to IS NULL AND (` + visible + ` OR ?)`
 	all := append([]any{withDrafts}, args...)
 	if len(fts) > 0 {
 		query += ` AND pages_fts MATCH ?`
@@ -144,10 +146,11 @@ func (s *Service) Search(ctx context.Context, q string, withDrafts bool, limit i
 	for rows.Next() {
 		var p PageRef
 		var updated string
-		if err := rows.Scan(&p.Slug, &p.Title, &p.Draft, &updated, &p.Snippet); err != nil {
+		var publish int64
+		if err := rows.Scan(&p.Slug, &p.Title, &p.Draft, &publish, &updated, &p.Snippet); err != nil {
 			return nil, err
 		}
-		p.UpdatedAt = parseTime(updated)
+		p.UpdatedAt, p.PublishAt = parseTime(updated), fromUnix(publish)
 		out = append(out, p)
 	}
 	return out, rows.Err()

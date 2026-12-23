@@ -27,6 +27,8 @@ klados serve -data ./data -addr :8080 -title "私の Wiki"
 - 編集者は `klados user add -role editor 名前` で追加します。誰でも読めて、ログインした人だけが編集できます。
 - 身内だけで使うときは `-private` を付けると、ログインした人だけが見られます。ログインした人は全員編集もできます。
 - 削除したページはゴミ箱に入り、管理者が履歴ごと戻せます。過去の版には、履歴から版を開いて戻せます。
+- お知らせやブログは「記事」として書けます。先頭に `type: post` と書くと、`::posts` の一覧と RSS（`/feed.xml`）に載ります。
+  `date` を未来にすると予約公開になります。RSS を使うときは `-base-url https://…` も指定してください。
 - 外部のサイトから直接表示している画像は、メディア画面の「外部の画像」か `klados media fetch サイト名` で、自分の Wiki に取り込めます。
   保存してよい画像かは、相手のサイトの規約を確認してください。
 - 権限の変更は `klados user role -role admin 名前`、削除は `klados user remove 名前` です。

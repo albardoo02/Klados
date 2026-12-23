@@ -113,6 +113,13 @@ CREATE TABLE trash_revisions (
 	PRIMARY KEY (trash_id, seq)
 );
 `,
+	// 記事と公開予約。publish_at は UNIX 秒で、0 は指定なし
+	`
+ALTER TABLE pages ADD COLUMN type TEXT NOT NULL DEFAULT '';
+ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT '';
+ALTER TABLE pages ADD COLUMN publish_at INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX pages_posts ON pages(type, publish_at);
+`,
 }
 
 // Open はデータベースを開き、未適用のスキーマ変更を適用する

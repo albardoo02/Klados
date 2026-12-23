@@ -43,7 +43,7 @@ func (extension) Setup(h ext.Host) error {
 	}
 	log := h.Logger()
 	h.OnSaved(func(ctx context.Context, ev ext.SavedEvent) {
-		if ev.Page.Draft {
+		if !ev.Page.Public() { // 下書きと、公開予約の時刻の前
 			return
 		}
 		body, _ := json.Marshal(map[string]any{
