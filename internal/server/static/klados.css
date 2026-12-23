@@ -154,3 +154,9 @@ span.k-unknown { padding: 0 .2rem; }
 .k-bg-orange { background: color-mix(in srgb, var(--c-orange) 20%, transparent); } .k-bg-gray { background: color-mix(in srgb, var(--c-gray) 20%, transparent); }
 .k-bg-black { background: var(--c-black); color: #fff; } .k-bg-white { background: #fff; color: #111; } .k-bg-cyan { background: color-mix(in srgb, var(--c-cyan) 20%, transparent); }
 mark { background: color-mix(in srgb, var(--c-yellow) 35%, transparent); color: inherit; }
+/* 日本語はどこでも折り返せるので、狭い列が 1 文字ずつの縦書きのようになるのを防ぐ */
+.content th, .content td { min-width: 4.5em; }
+@media (max-width: 52rem) {
+  table.list { display: block; overflow-x: auto; }
+  table.list th, table.list td { min-width: 4.5em; }
+}
