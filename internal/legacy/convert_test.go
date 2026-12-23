@@ -92,7 +92,7 @@ func TestConvertBodyReportsDroppedImageOption(t *testing.T) {
 
 func TestConvertDocumentRawExport(t *testing.T) {
 	raw := "---\ntitle: \"技一覧\"\nslug: \"Skills/hoge\"\nstatus: \"draft\"\nposition: 3\ncreated_at: \"2026-01-02T03:04:05Z\"\nupdated_at: \"2026-02-03T04:05:06Z\"\n---\n\n[[Category:魔法]]\n本文 [x]{color:red\"y}\n"
-	doc, err := ConvertDocument(raw, "ignored", nil)
+	doc, err := ConvertDocument(raw, "ignored", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestConvertDocumentRawExport(t *testing.T) {
 
 func TestConvertDocumentGitHubExportAndFallbacks(t *testing.T) {
 	raw := "\uFEFF---\r\ntitle: ホーム\r\ncategories: [a, B]\r\nicon: star\r\n---\r\n\r\n[[Category:b]][[Category:c]]\r\n"
-	doc, err := ConvertDocument(raw, "index", nil)
+	doc, err := ConvertDocument(raw, "index", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestConvertDocumentGitHubExportAndFallbacks(t *testing.T) {
 		t.Errorf("body = %q", doc.Body)
 	}
 
-	doc, err = ConvertDocument("```\n# not title\n```\n# 本当の題\n", "p", nil)
+	doc, err = ConvertDocument("```\n# not title\n```\n# 本当の題\n", "p", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

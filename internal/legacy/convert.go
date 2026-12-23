@@ -82,7 +82,7 @@ func ConvertBody(body string, media MediaResolver) BodyResult {
 		last = sp[1]
 	}
 	sb.WriteString(c.segment(body[last:], line))
-	return BodyResult{Body: dropMarkers(sb.String()), Categories: c.categories, Issues: c.issues}
+	return BodyResult{Body: dropMarkers(escapeTablePipes(sb.String())), Categories: c.categories, Issues: c.issues}
 }
 
 func (c *converter) segment(text string, startLine int) string {

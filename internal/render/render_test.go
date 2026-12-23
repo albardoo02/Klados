@@ -160,3 +160,11 @@ func TestMarkdownMediaPaths(t *testing.T) {
 	res := render(t, "![図](media/a%20b.png) [資料](media/x.pdf)\n")
 	contains(t, string(res.HTML), `<img src="/media/a%20b.png" alt="図">`, `<a href="/media/x.pdf">資料</a>`)
 }
+
+func TestWikiLinkInTable(t *testing.T) {
+	doc, _ := markup.Parse("| a | b |\n|---|---|\n| [[X\\|ラベル]] | y |\n")
+	got := string(New(Options{}).RenderWith(doc, nil).HTML)
+	if !strings.Contains(got, `href="/wiki/X">ラベル</a></td>`) {
+		t.Errorf("escaped pipe in a table:\n%s", got)
+	}
+}

@@ -59,8 +59,8 @@ func TestImport(t *testing.T) {
 	if len(report.Media) != 1 || report.Media[0] != "media/aaa.png" {
 		t.Errorf("media = %v", report.Media)
 	}
-	if len(report.Warnings) != 2 {
-		t.Errorf("want warnings for ../evil.md and the missing media file: %v", report.Warnings)
+	if len(report.Warnings) != 3 {
+		t.Errorf("want warnings for ../evil.md, the missing media file and the missing categories: %v", report.Warnings)
 	}
 
 	read := func(p string) string {

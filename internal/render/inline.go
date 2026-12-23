@@ -81,7 +81,8 @@ func (wikiLinkParser) Parse(_ ast.Node, block text.Reader, _ parser.Context) ast
 	}
 	target, label := string(inner), ""
 	if i := bytes.IndexByte(inner, '|'); i >= 0 {
-		target, label = string(inner[:i]), string(inner[i+1:])
+		// 表の中では | がセルの区切りになるので、\| とも書ける（GitHub の Wiki などと同じ）
+		target, label = string(bytes.TrimSuffix(inner[:i], []byte(`\`))), string(inner[i+1:])
 	}
 	n := &WikiLink{Target: target, Label: label}
 	if i := bytes.IndexByte([]byte(target), '#'); i >= 0 {

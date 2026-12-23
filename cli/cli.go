@@ -38,7 +38,7 @@ const usage = `使い方:
   klados user remove [-data ./data] <名前>
   klados user list [-data ./data]
       利用者を管理する（パスワードは標準入力から読む）
-  klados import legacy [-media <media.zip>] [-out <dir>] [-dry-run] [-json] <site-export.zip>
+  klados import legacy [-github <github形式.zip>] [-media <media.zip>] [-out <dir>] [-dry-run] [-json] <site-export.zip>
       旧 Klados のエクスポートを新しい記法に変換して書き出す
   klados load [-data ./data] <dir>
       import legacy の出力を Wiki に取り込む
@@ -291,6 +291,7 @@ func importLegacy(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("import legacy", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	media := fs.String("media", "", "メディアのエクスポート ZIP（manifest.json 入り）")
+	github := fs.String("github", "", "同じサイトの GitHub 形式のエクスポート ZIP（カテゴリを補うのに使う）")
 	out := fs.String("out", "klados-import", "出力先ディレクトリ（存在しないか空であること）")
 	dryRun := fs.Bool("dry-run", false, "書き込まずに結果だけ表示する")
 	asJSON := fs.Bool("json", false, "結果を JSON で出力する")
@@ -302,7 +303,7 @@ func importLegacy(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	report, err := legacy.Import(legacy.Options{PagesZip: fs.Arg(0), MediaZip: *media, OutDir: *out, DryRun: *dryRun})
+	report, err := legacy.Import(legacy.Options{PagesZip: fs.Arg(0), GitHubZip: *github, MediaZip: *media, OutDir: *out, DryRun: *dryRun})
 	if err != nil {
 		fmt.Fprintln(stderr, "エラー:", err)
 		return 1

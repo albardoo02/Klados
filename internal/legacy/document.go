@@ -26,6 +26,8 @@ type Document struct {
 	Meta   Frontmatter
 	Body   string
 	Issues []Issue
+	// GitHubFormat は GitHub 形式（?format=github）のエクスポートと思われるとき true
+	GitHubFormat bool
 }
 
 // Bytes は frontmatter 付きの Markdown を返す
@@ -47,7 +49,8 @@ var h1Re = regexp.MustCompile(`(?m)^#[ \t]+(.+?)[ \t]*#*[ \t]*$`)
 
 // ConvertDocument は旧 Klados がエクスポートした .md 1 ファイルを変換する。
 // fileSlug は ZIP 内のパスから求めたスラッグで、frontmatter に slug が無いときに使う。
-func ConvertDocument(raw, fileSlug string, media MediaResolver) (Document, error) {
+// pages は同じ ZIP にあるページで、.md への相対リンクの行き先を決めるのに使う（nil でもよい）。
+func ConvertDocument(raw, fileSlug string, media MediaResolver, pages map[string]bool) (Document, error) {
 	text := strings.TrimPrefix(raw, "\uFEFF")
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 
@@ -55,6 +58,11 @@ func ConvertDocument(raw, fileSlug string, media MediaResolver) (Document, error
 	if err != nil {
 		return Document{}, err
 	}
+
+	// 通常形式には必ず slug と status がある。どちらも無く title があれば GitHub 形式
+	_, hasTitle := fm["title"]
+	github := hasTitle && fm["slug"] == nil && fm["status"] == nil
+	body = convertMDLinks(body, fileSlug, github, pages)
 
 	res := ConvertBody(body, media)
 	for i := range res.Issues {
@@ -92,7 +100,7 @@ func ConvertDocument(raw, fileSlug string, media MediaResolver) (Document, error
 			meta.Extra[k] = v
 		}
 	}
-	return Document{Meta: meta, Body: res.Body, Issues: res.Issues}, nil
+	return Document{Meta: meta, Body: res.Body, Issues: res.Issues, GitHubFormat: github}, nil
 }
 
 // splitFrontmatter は先頭の YAML を取り出す。本文が何行目から始まるかも返す。
@@ -121,7 +129,10 @@ func splitFrontmatter(text string) (map[string]any, string, int, error) {
 	}
 	fm := map[string]any{}
 	if err := yaml.Unmarshal([]byte(yamlPart), &fm); err != nil {
-		return nil, "", 0, fmt.Errorf("frontmatter を読めません: %w", err)
+		// 旧エクスポートは題の \ をエスケープしないので、YAML として読めないことがある
+		if fm = looseFrontmatter(yamlPart); fm == nil {
+			return nil, "", 0, fmt.Errorf("frontmatter を読めません: %w", err)
+		}
 	}
 	if fm == nil {
 		fm = map[string]any{}
@@ -130,6 +141,21 @@ func splitFrontmatter(text string) (map[string]any, string, int, error) {
 	trimmed := strings.TrimLeft(body, "\n")
 	consumed += len(body) - len(trimmed)
 	return fm, trimmed, strings.Count(text[:consumed], "\n"), nil
+}
+
+var looseLineRe = regexp.MustCompile(`^(title|slug|status|position|created_at|updated_at): (?:"(.*)"|(\d+))$`)
+
+// looseFrontmatter は旧エクスポートが書き出した決まった形の行だけを読む。違う形の行があれば nil
+func looseFrontmatter(text string) map[string]any {
+	fm := map[string]any{}
+	for _, l := range strings.Split(text, "\n") {
+		m := looseLineRe.FindStringSubmatch(l)
+		if m == nil {
+			return nil
+		}
+		fm[m[1]] = strings.ReplaceAll(m[2], `\"`, `"`) + m[3]
+	}
+	return fm
 }
 
 func str(v any) string {

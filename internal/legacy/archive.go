@@ -21,9 +21,11 @@ const (
 // Options は旧エクスポートの取り込み設定
 type Options struct {
 	PagesZip string // サイトのエクスポート（*-export.zip）
-	MediaZip string // メディアのエクスポート（*-media-export.zip）。省略可
-	OutDir   string // 出力先。存在しないか空のディレクトリ
-	DryRun   bool   // true なら何も書き込まない
+	// GitHubZip は同じサイトの GitHub 形式のエクスポート。通常形式に無いカテゴリを補う。省略可
+	GitHubZip string
+	MediaZip  string // メディアのエクスポート（*-media-export.zip）。省略可
+	OutDir    string // 出力先。存在しないか空のディレクトリ
+	DryRun    bool   // true なら何も書き込まない
 }
 
 // PageReport は 1 ページ分の結果
@@ -118,13 +120,27 @@ func Import(opt Options) (*Report, error) {
 	if index != nil {
 		resolver = index
 	}
-	used := map[string]string{}
+	extra, err := readCategories(opt.GitHubZip, report)
+	if err != nil {
+		return nil, err
+	}
+
+	pages := map[string]bool{}
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
+		if slug, ok := slugFromPath(f.Name); ok && isMarkdown(f) {
+			pages[slug] = true
 		}
-		ext := strings.ToLower(path.Ext(f.Name))
-		if ext != ".md" && ext != ".markdown" {
+	}
+
+	type item struct {
+		source, slug string
+		doc          Document
+	}
+	var items []*item
+	used := map[string]string{}
+	github, noCategories := 0, 0
+	for _, f := range zr.File {
+		if !isMarkdown(f) {
 			continue
 		}
 		slug, ok := slugFromPath(f.Name)
@@ -137,29 +153,65 @@ func Import(opt Options) (*Report, error) {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("%s: %v", f.Name, err))
 			continue
 		}
-		doc, err := ConvertDocument(string(raw), slug, resolver)
+		doc, err := ConvertDocument(string(raw), slug, resolver, pages)
 		if err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("%s: %v", f.Name, err))
 			continue
+		}
+		if doc.GitHubFormat {
+			github++
 		}
 		outSlug, ok := cleanSlug(doc.Meta.Slug)
 		if !ok {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("%s: frontmatter の slug %q が使えないので %q にしました", f.Name, doc.Meta.Slug, slug))
 			outSlug = slug
 		}
-		doc.Meta.Slug = outSlug
 		if prev, dup := used[outSlug]; dup {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("%s: slug %q が %s と重なるので読み飛ばしました", f.Name, outSlug, prev))
 			continue
 		}
 		used[outSlug] = f.Name
+		if extra != nil {
+			cats, ok := extra[categoryKey(slug)]
+			if !ok {
+				noCategories++
+			}
+			doc.Meta.Categories = mergeCategories(cats, doc.Meta.Categories)
+		}
+		items = append(items, &item{source: f.Name, slug: outSlug, doc: doc})
+	}
 
-		out := path.Join("content", outSlug+".md")
-		report.Pages = append(report.Pages, PageReport{Source: f.Name, Output: out, Issues: doc.Issues})
+	// 旧 Klados は home や readme もトップページとして扱っていた。index に移し、元の名前には転送を残す
+	if _, ok := used["index"]; !ok {
+		for _, it := range items {
+			if !isHomeSlug(it.slug) {
+				continue
+			}
+			items = append(items, &item{source: it.source, slug: it.slug, doc: Document{
+				Meta: Frontmatter{Title: it.doc.Meta.Title, Extra: map[string]any{"redirect": "index"}},
+			}})
+			it.slug = "index"
+			break
+		}
+	}
+
+	switch {
+	case github > 0:
+		report.Warnings = append(report.Warnings, fmt.Sprintf("%d 件のページが GitHub 形式です。画像の配置・ページの日時・並び順は GitHub 形式に含まれません。通常形式の ZIP を渡し、GitHub 形式は -github で指定してください", github))
+	case opt.GitHubZip == "" && len(items) > 0:
+		report.Warnings = append(report.Warnings, "通常形式の ZIP には、本文の外で付けたカテゴリが含まれません。GitHub 形式の ZIP を -github で渡すと補えます")
+	case noCategories > 0:
+		report.Warnings = append(report.Warnings, fmt.Sprintf("%d 件のページが GitHub 形式の ZIP に見つからず、カテゴリを補えませんでした", noCategories))
+	}
+
+	for _, it := range items {
+		it.doc.Meta.Slug = it.slug
+		out := path.Join("content", it.slug+".md")
+		report.Pages = append(report.Pages, PageReport{Source: it.source, Output: out, Issues: it.doc.Issues})
 		if opt.DryRun {
 			continue
 		}
-		data, err := doc.Bytes()
+		data, err := it.doc.Bytes()
 		if err != nil {
 			return nil, err
 		}
@@ -169,6 +221,57 @@ func Import(opt Options) (*Report, error) {
 	}
 	sort.Slice(report.Pages, func(i, j int) bool { return report.Pages[i].Output < report.Pages[j].Output })
 	return report, nil
+}
+
+func isMarkdown(f *zip.File) bool {
+	ext := strings.ToLower(path.Ext(f.Name))
+	return !f.FileInfo().IsDir() && (ext == ".md" || ext == ".markdown")
+}
+
+// isHomeSlug は旧 Klados がトップページとして扱っていた名前かを返す
+func isHomeSlug(slug string) bool {
+	switch strings.ToLower(slug) {
+	case "index", "home", "readme":
+		return true
+	}
+	return false
+}
+
+// categoryKey は 2 つの形式の ZIP で同じページを指すキー（GitHub 形式ではトップページが README.md になる）
+func categoryKey(slug string) string {
+	if isHomeSlug(slug) {
+		return "index"
+	}
+	return slug
+}
+
+// readCategories は GitHub 形式の ZIP からページごとのカテゴリだけを読む
+func readCategories(name string, report *Report) (map[string][]string, error) {
+	if name == "" {
+		return nil, nil
+	}
+	zr, err := zip.OpenReader(name)
+	if err != nil {
+		return nil, fmt.Errorf("GitHub 形式の ZIP を開けません: %w", err)
+	}
+	defer zr.Close()
+	out := map[string][]string{}
+	for _, f := range zr.File {
+		slug, ok := slugFromPath(f.Name)
+		if !ok || !isMarkdown(f) {
+			continue
+		}
+		raw, err := readEntry(f, maxPageBytes)
+		if err == nil {
+			var fm map[string]any
+			if fm, _, _, err = splitFrontmatter(strings.ReplaceAll(string(raw), "\r\n", "\n")); err == nil {
+				out[categoryKey(slug)] = stringList(fm["categories"])
+				continue
+			}
+		}
+		report.Warnings = append(report.Warnings, fmt.Sprintf("GitHub 形式の %s: %v", f.Name, err))
+	}
+	return out, nil
 }
 
 func importMedia(opt Options, report *Report) (MediaIndex, error) {

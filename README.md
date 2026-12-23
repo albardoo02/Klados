@@ -42,16 +42,22 @@ klados serve -data ./data -addr :8080 -title "私の Wiki"
 
 ## 旧 Klados からの移行
 
-旧 Klados の管理画面から、ページとメディアをそれぞれ ZIP でエクスポートします（ページは通常形式、GitHub 形式のどちらでも可）。
+旧 Klados の管理画面から、次の 3 つを ZIP でエクスポートします。
+
+- ページの**通常形式**：移行の元になる ZIP です。本文の外で付けたカテゴリは含まれません
+- ページの **GitHub 形式**：カテゴリを補うのに使います。画像の配置やページの日時が失われているので、これだけでは移行しないでください
+- メディア
+
+編集履歴はどの ZIP にも含まれないので、引き継がれません。
 
 ```bash
 go install github.com/albardoo02/klados/cmd/klados@latest
 
 # まずは書き込まずに確認
-klados import legacy -media site-media-export.zip -dry-run site-export.zip
+klados import legacy -github site-github.zip -media site-media-export.zip -dry-run site-export.zip
 
 # 問題なければ書き出す（出力先は存在しないか空のディレクトリ）
-klados import legacy -media site-media-export.zip -out ./import site-export.zip
+klados import legacy -github site-github.zip -media site-media-export.zip -out ./import site-export.zip
 ```
 
 出力は `content/<slug>.md` と `media/<name>` です。
