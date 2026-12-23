@@ -3,7 +3,7 @@
 Klados のページは frontmatter 付きの Markdown ファイルです。
 構文は以下で**固定**します。新しいブロックはディレクティブ名を増やすだけで追加し、パーサは変更しません。
 
-1. CommonMark + GFM（表・タスクリスト・打ち消し線・自動リンク・脚注）
+1. CommonMark + GFM（表・タスクリスト・打ち消し線・自動リンク・脚注・`> [!NOTE]` 形式の注意書き）
 2. YAML frontmatter
 3. 汎用ディレクティブ（[CommonMark の提案](https://talk.commonmark.org/t/generic-directives-plugins-syntax/444) に準拠）
 4. `[[wikilink]]`
@@ -59,6 +59,22 @@ updated: "2026-02-03T04:05:06Z"
 
 ::posts{type="news" limit="5"}
 ```
+
+## 組み込みのブロック
+
+| ブロック | 形 | 属性 |
+|---|---|---|
+| `section` | コンテナ | `bg`（surface / muted / accent）、`pad`（sm / md / lg） |
+| `columns` | コンテナ | `ratio`（1:1 / 2:1 / 1:2 / 1:1:1）。中には `:::column` だけを置く |
+| `column` | コンテナ | なし |
+| `image` | リーフ / テキスト | `src`（必須）、`alt`、`align`、`width`、`height`、`frame`、`link`。ラベルは説明文 |
+| `note` | コンテナ | `type`（note / tip / important / warning / caution）、`title`（ラベルでも可） |
+| `details` | コンテナ | `open`。ラベルは見出し |
+| `toc` | リーフ | `depth`（1〜6、既定 3） |
+| `spacer` | リーフ | `size`（sm / md / lg） |
+| `button` | リーフ | `href`（必須）、`style`（primary / secondary）。ラベルは文字 |
+| `embed` | リーフ | `src`（YouTube の URL のみ）。ラベルは題 |
+| `span` | テキスト | `color`、`bg`、`underline`。ラベルは文字（Markdown としては解釈しない） |
 
 ## リンクとメディア
 
