@@ -393,3 +393,25 @@ func TestPrivateSite(t *testing.T) {
 		t.Errorf("cache-control = %s", cc)
 	}
 }
+
+func TestExternalImagesPage(t *testing.T) {
+	admin, anon, svc := newTestServer(t)
+	if _, err := svc.Save(context.Background(), wiki.SaveInput{Slug: "a", Source: "![x](http://127.0.0.1:1/x.png)\n", UserName: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := anon.get("/special/external")
+	expect(t, res, http.StatusForbidden)
+	res, _ = anon.post("/special/external", url.Values{"host": {"127.0.0.1:1"}})
+	expect(t, res, http.StatusForbidden)
+	admin.login()
+	res, body := admin.get("/special/external")
+	expect(t, res, http.StatusOK)
+	if !strings.Contains(body, "127.0.0.1:1") {
+		t.Errorf("hosts:\n%s", body)
+	}
+	res, body = admin.post("/special/external", url.Values{"host": {"127.0.0.1:1"}})
+	expect(t, res, http.StatusOK)
+	if !strings.Contains(body, "公開されていないアドレス") {
+		t.Errorf("result:\n%s", body)
+	}
+}

@@ -130,6 +130,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /special/search", s.search)
 	mux.HandleFunc("GET /special/media", s.editor(s.mediaList))
 	mux.HandleFunc("POST /special/media", s.editor(s.upload))
+	mux.HandleFunc("GET /special/external", s.admin(s.external))
+	mux.HandleFunc("POST /special/external", s.admin(s.fetchExternal))
 	mux.HandleFunc("GET /media/{name}", s.media)
 
 	mux.HandleFunc("GET /login", s.loginForm)

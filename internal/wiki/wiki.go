@@ -10,6 +10,7 @@ import (
 	"html"
 	"html/template"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strings"
 	"sync"
@@ -52,11 +53,12 @@ type Service struct {
 	policies []EditPolicy
 	onSaved  []func(context.Context, SavedEvent)
 	hooks    sync.WaitGroup
+	fetch    *http.Client // 外部の画像の取り込みに使う
 }
 
 // New は Service を作る。mediaDir はアップロードされたファイルを置くディレクトリ
 func New(db *sql.DB, mediaDir string) *Service {
-	s := &Service{db: db, media: mediaDir, now: func() time.Time { return time.Now().UTC() }, log: slog.Default()}
+	s := &Service{db: db, media: mediaDir, now: func() time.Time { return time.Now().UTC() }, log: slog.Default(), fetch: newFetchClient()}
 	s.renderer = render.New(render.Options{})
 	return s
 }

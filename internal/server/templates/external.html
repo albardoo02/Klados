@@ -1,0 +1,24 @@
+{{define "main"}}{{with .Data}}
+<h1>外部の画像</h1>
+<p>ほかのサイトから直接表示している画像です。取り込むとメディアに保存し、ページの画像を差し替えます。元のサイトで画像が消えても表示され続けます。</p>
+{{- if .Report}}
+<p class="notice">{{.Host}} の画像 {{.Report.Images}} 件を保存し、{{.Report.Pages}} ページを差し替えました。</p>
+{{- if .Report.Failures}}
+<ul class="issues">{{range .Report.Failures}}<li>{{.URL}}: {{.Reason}}</li>{{end}}</ul>
+{{- end}}
+{{- end}}
+{{- if .Hosts}}
+<table class="list">
+  <thead><tr><th>サイト</th><th>画像</th><th>ページ</th><th></th></tr></thead>
+  <tbody>
+  {{- range .Hosts}}
+  <tr>
+    <td>{{.Host}}</td><td>{{.Images}}</td><td>{{.Pages}}</td>
+    <td><form method="post" action="/special/external"><input type="hidden" name="host" value="{{.Host}}"><button type="submit">取り込む</button></form></td>
+  </tr>
+  {{- end}}
+  </tbody>
+</table>
+<p class="meta">自分で権利を持つ画像か、転載が許された画像だけを取り込んでください。</p>
+{{- else}}<p>外部の画像はありません。</p>{{end}}
+{{end}}{{end}}

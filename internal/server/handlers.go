@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/albardoo02/klados/internal/markup"
 	"github.com/albardoo02/klados/internal/wiki"
@@ -485,6 +487,38 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/special/media?uploaded="+url.QueryEscape(m.Name), http.StatusSeeOther)
+}
+
+type externalData struct {
+	Hosts  []wiki.ExternalHost
+	Host   string // 取り込んだサイト
+	Report *wiki.FetchReport
+}
+
+func (s *Server) external(w http.ResponseWriter, r *http.Request) {
+	s.renderExternal(w, r, externalData{})
+}
+
+func (s *Server) renderExternal(w http.ResponseWriter, r *http.Request, d externalData) {
+	var err error
+	if d.Hosts, err = s.svc.ExternalHosts(r.Context()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "external", "外部の画像", d)
+}
+
+func (s *Server) fetchExternal(w http.ResponseWriter, r *http.Request) {
+	host := r.PostFormValue("host")
+	// 応答の制限時間（2 分）より先に切り上げ、取り込めた分を保存して結果を見せる
+	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
+	defer cancel()
+	rep, err := s.svc.FetchExternal(ctx, host, userFrom(r))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.renderExternal(w, r, externalData{Host: host, Report: rep})
 }
 
 func (s *Server) media(w http.ResponseWriter, r *http.Request) {

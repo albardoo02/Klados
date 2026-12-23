@@ -42,6 +42,10 @@ const usage = `使い方:
       旧 Klados のエクスポートを新しい記法に変換して書き出す
   klados load [-data ./data] <dir>
       import legacy の出力を Wiki に取り込む
+  klados media external [-data ./data]
+      外部のサイトから直接表示している画像を、サイトごとに数える
+  klados media fetch [-data ./data] <サイト>...
+      そのサイトの画像をメディアに保存し、ページの画像を差し替える
   klados version
 `
 
@@ -71,6 +75,12 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return user(args[1], args[2:], stdin, stdout, stderr)
+	case "media":
+		if len(args) < 2 || args[1] != "external" && args[1] != "fetch" {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		return media(args[1], args[2:], stdout, stderr)
 	case "load":
 		return load(args[1:], stdout, stderr)
 	case "import":
@@ -252,6 +262,57 @@ func readPassword(stdin io.Reader, stderr io.Writer) (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(line, "\r\n"), nil
+}
+
+func media(sub string, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("media "+sub, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dataDir := fs.String("data", "data", "データを置くディレクトリ")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if (sub == "fetch") != (fs.NArg() > 0) {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	svc, closeDB, err := openService(*dataDir)
+	if err != nil {
+		fmt.Fprintln(stderr, "エラー:", err)
+		return 1
+	}
+	defer closeDB()
+	// ページを描画し直すので、拡張のブロックも使えるようにする
+	if _, err := setupExtensions(ext.Registered(), svc, slog.New(slog.NewTextHandler(stderr, nil)), false); err != nil {
+		fmt.Fprintln(stderr, "エラー:", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if sub == "external" {
+		hosts, err := svc.ExternalHosts(ctx)
+		if err != nil {
+			fmt.Fprintln(stderr, "エラー:", err)
+			return 1
+		}
+		for _, h := range hosts {
+			fmt.Fprintf(stdout, "%s\t画像 %d 件\t%d ページ\n", h.Host, h.Images, h.Pages)
+		}
+		return 0
+	}
+	code := 0
+	for _, host := range fs.Args() {
+		rep, err := svc.FetchExternal(ctx, host, nil)
+		if err != nil {
+			fmt.Fprintln(stderr, "エラー:", err)
+			return 1
+		}
+		for _, f := range rep.Failures {
+			fmt.Fprintf(stdout, "失敗: %s: %s\n", f.URL, f.Reason)
+			code = 1
+		}
+		fmt.Fprintf(stdout, "%s: 画像 %d 件を保存し、%d ページを差し替えました。失敗 %d 件。\n", host, rep.Images, rep.Pages, len(rep.Failures))
+	}
+	return code
 }
 
 func load(args []string, stdout, stderr io.Writer) int {

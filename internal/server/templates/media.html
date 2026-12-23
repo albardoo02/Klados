@@ -8,6 +8,7 @@
   <button type="submit">アップロード</button>
 </form>
 <p class="meta">PNG・JPEG・GIF・WebP・PDF、20 MB まで。</p>
+{{- if $.User.IsAdmin}}<p><a href="/special/external">外部のサイトから直接表示している画像を取り込む</a></p>{{end}}
 <ul class="media-grid">
 {{- range .Items}}
 <li>
