@@ -32,6 +32,9 @@ type Options struct {
 	SiteTitle    string
 	SecureCookie bool // HTTPS で配信するとき true（Cookie に Secure を付ける）
 	Logger       *slog.Logger
+	// BaseURL は外から見たサイトの URL（https://wiki.example.com）。外部ログインの戻り先に使う
+	BaseURL       string
+	AuthProviders []AuthProvider
 }
 
 // Server は Wiki の HTTP ハンドラ
@@ -61,7 +64,7 @@ func New(svc *wiki.Service, opts Options) (*Server, error) {
 		"pageURL":   wiki.URL,
 		"actionURL": actionURL,
 		"esc":       url.PathEscape,
-		"date":      func(t time.Time) string { return t.In(jst).Format("2006-01-02 15:04") },
+		"date":      func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
 		"delta": func(n int) string {
 			if n > 0 {
 				return "+" + strconv.Itoa(n)
@@ -87,8 +90,6 @@ func New(svc *wiki.Service, opts Options) (*Server, error) {
 	}
 	return s, nil
 }
-
-var jst = time.FixedZone("JST", 9*60*60)
 
 // actionURL はページに対する操作の URL（/edit/ページ名 など）を返す
 func actionURL(action, slug string) string {
@@ -127,6 +128,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /login", s.loginForm)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("GET /auth/{provider}/login", s.authStart)
+	mux.HandleFunc("GET /auth/{provider}/callback", s.authCallback)
 
 	csrf := http.NewCrossOriginProtection()
 	return s.recoverer(securityHeaders(csrf.Handler(s.withUser(mux))))
@@ -221,6 +224,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		s.status(w, r, http.StatusNotFound, err.Error())
 	case errors.Is(err, wiki.ErrBadSlug):
 		s.status(w, r, http.StatusBadRequest, err.Error())
+	case errors.Is(err, wiki.ErrForbidden):
+		s.status(w, r, http.StatusForbidden, err.Error())
 	default:
 		s.opts.Logger.Error("request failed", "path", r.URL.Path, "err", err)
 		s.status(w, r, http.StatusInternalServerError, "サーバーで問題が起きました")

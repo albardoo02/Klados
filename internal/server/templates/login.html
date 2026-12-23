@@ -1,6 +1,9 @@
 {{define "main"}}{{with .Data}}
 <h1>ログイン</h1>
 {{- if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{- if .Providers}}
+<p class="auth-providers">{{$next := .Next}}{{range .Providers}}<a class="button" href="/auth/{{.Name}}/login?next={{$next}}">{{.Label}}</a> {{end}}</p>
+{{- end}}
 <form class="form" method="post" action="/login">
   <input type="hidden" name="next" value="{{.Next}}">
   <label>名前 <input type="text" name="name" value="{{.Name}}" autocomplete="username" required autofocus></label>

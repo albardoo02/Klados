@@ -19,12 +19,14 @@ go install github.com/albardoo02/klados/cmd/klados@latest
 klados user add -role admin -data ./data あなたの名前
 
 # 起動（データはすべて ./data に入ります）
-klados serve -data ./data -addr :8080 -title "アジ鯖Wiki"
+klados serve -data ./data -addr :8080 -title "私の Wiki"
 ```
 
 - バックアップは `./data` ディレクトリのコピーだけで済みます（`klados.db` と `media/`）。
 - HTTPS のリバースプロキシ（Caddy など）の後ろで公開するときは `-secure-cookie` を付けてください。
 - 編集者は `klados user add -role editor 名前` で追加します。誰でも読めて、ログインした人だけが編集できます。
+- 権限の変更は `klados user role -role admin 名前`、削除は `klados user remove 名前` です。
+- 時刻はサーバーのタイムゾーンで表示します。変えるときは環境変数 `TZ=Asia/Tokyo` などを指定してください。
 - 左側のメニューは `Klados:Sidebar` というページを作ると表示されます。トップページは `index` です。
 
 ## 方針
@@ -34,6 +36,8 @@ klados serve -data ./data -addr :8080 -title "アジ鯖Wiki"
 - **構文は増やさない**：GFM + frontmatter + 汎用ディレクティブ + `[[wikilink]]` + `==mark==` で固定し、
   新しいブロックはディレクティブ名の追加だけで実現する（[docs/syntax.md](docs/syntax.md)）
 - **公開ページは素の HTML**：保存時に描画してキャッシュする。JavaScript は編集画面のプレビューだけ
+- **追加機能は拡張で**：独自のブロック、外部ログイン、編集の制限、通知などは別リポジトリの拡張として作り、
+  一緒にビルドする（[docs/extensions.md](docs/extensions.md)）
 - **範囲は [SCOPE.md](SCOPE.md) で決める**
 
 ## 旧 Klados からの移行

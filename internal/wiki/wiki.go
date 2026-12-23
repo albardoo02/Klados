@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"log/slog"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/albardoo02/klados/internal/markup"
@@ -46,11 +48,15 @@ type Service struct {
 	renderer *render.Renderer
 	media    string // メディアを置くディレクトリ
 	now      func() time.Time
+	log      *slog.Logger
+	policies []EditPolicy
+	onSaved  []func(context.Context, SavedEvent)
+	hooks    sync.WaitGroup
 }
 
 // New は Service を作る。mediaDir はアップロードされたファイルを置くディレクトリ
 func New(db *sql.DB, mediaDir string) *Service {
-	s := &Service{db: db, media: mediaDir, now: func() time.Time { return time.Now().UTC() }}
+	s := &Service{db: db, media: mediaDir, now: func() time.Time { return time.Now().UTC() }, log: slog.Default()}
 	s.renderer = render.New(render.Options{})
 	return s
 }
@@ -207,6 +213,11 @@ func (s *Service) Save(ctx context.Context, in SaveInput) (*SaveResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if in.User != nil {
+		if err := s.CanEdit(ctx, in.User, slug); err != nil {
+			return nil, err
+		}
+	}
 	source := strings.ReplaceAll(in.Source, "\r\n", "\n")
 	doc, issues := markup.Parse(source)
 	m, err := parseMeta(doc.Frontmatter)
@@ -301,6 +312,7 @@ func (s *Service) Save(ctx context.Context, in SaveInput) (*SaveResult, error) {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.notifySaved(ctx, SavedEvent{Page: page, User: in.User, Summary: strings.TrimSpace(in.Summary), Created: created})
 	return &SaveResult{Page: page, Issues: issues, Changed: true}, nil
 }
 
@@ -394,6 +406,13 @@ func (s *Service) Move(ctx context.Context, from, to string, user *User, reason 
 	if src == dst {
 		return nil
 	}
+	if user != nil {
+		for _, slug := range []string{src, dst} {
+			if err := s.CanEdit(ctx, user, slug); err != nil {
+				return err
+			}
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -430,7 +449,12 @@ func yamlString(s string) string {
 }
 
 // Delete はページと履歴を消す（管理者用）
-func (s *Service) Delete(ctx context.Context, slug string) error {
+func (s *Service) Delete(ctx context.Context, slug string, user *User) error {
+	if user != nil {
+		if err := s.CanEdit(ctx, user, slug); err != nil {
+			return err
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

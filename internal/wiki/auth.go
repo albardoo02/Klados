@@ -7,8 +7,10 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
@@ -37,6 +39,7 @@ var (
 	ErrBadLogin    = errors.New("名前かパスワードが違います")
 	ErrBadUserName = errors.New("名前は 1〜32 文字で、空白や記号 / # ? を含めないでください")
 	ErrWeakPass    = errors.New("パスワードは 10 文字以上にしてください")
+	ErrNoUser      = errors.New("その名前の利用者はいません")
 	ErrUserExists  = errors.New("同じ名前の利用者がすでにいます")
 )
 
@@ -86,10 +89,35 @@ func (s *Service) SetPassword(ctx context.Context, name, password string) error 
 		return err
 	}
 	if n, _ := r.RowsAffected(); n == 0 {
-		return ErrNotFound
+		return ErrNoUser
 	}
 	_, err = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE name = ?)`, name)
 	return err
+}
+
+// SetRole は利用者の権限を変える
+func (s *Service) SetRole(ctx context.Context, name string, role Role) error {
+	if role != RoleAdmin && role != RoleEditor {
+		return errors.New("権限は admin か editor です")
+	}
+	return s.updateUser(ctx, `UPDATE users SET role = ? WHERE name = ?`, string(role), name)
+}
+
+// DeleteUser は利用者を消す。ログインは切れるが、編集の履歴は名前とともに残る。
+// 外部ログインの利用者は、プロバイダが許す限り次のログインで作り直される。
+func (s *Service) DeleteUser(ctx context.Context, name string) error {
+	return s.updateUser(ctx, `DELETE FROM users WHERE name = ?`, name)
+}
+
+func (s *Service) updateUser(ctx context.Context, query string, args ...any) error {
+	r, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return ErrNoUser
+	}
+	return nil
 }
 
 // Users は利用者の一覧を返す
@@ -128,24 +156,124 @@ func (s *Service) Login(ctx context.Context, name, password string) (string, *Us
 	if err != nil {
 		return "", nil, err
 	}
+	if hash == "" {
+		// 外部ログイン専用の利用者
+		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		return "", nil, ErrBadLogin
+	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
 		return "", nil, ErrBadLogin
 	}
 	u.CreatedAt = parseTime(created)
+	token, err := s.newSession(ctx, u.ID)
+	if err != nil {
+		return "", nil, err
+	}
+	return token, &u, nil
+}
+
+func (s *Service) newSession(ctx context.Context, userID int64) (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	sum := sha256.Sum256([]byte(token))
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, s.now().Format(timeFormat)); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)`,
-		sum[:], u.ID, s.now().Add(SessionTTL).Format(timeFormat)); err != nil {
+		sum[:], userID, s.now().Add(SessionTTL).Format(timeFormat)); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// Identity は外部ログイン（拡張の AuthProvider）で確かめた利用者
+type Identity struct {
+	Provider string // プロバイダの名前（本体が設定する）
+	Subject  string // プロバイダの中で変わらない ID
+	Name     string // 利用者名の候補（初めてログインしたときだけ使う）
+	Role     Role   // 初めてログインしたときの権限。空なら editor
+}
+
+// LoginExternal は外部ログインの利用者でセッションを作る。初めてなら利用者を作る
+func (s *Service) LoginExternal(ctx context.Context, id Identity) (string, *User, error) {
+	if id.Provider == "" || strings.TrimSpace(id.Subject) == "" {
+		return "", nil, errors.New("外部ログインの結果が正しくありません")
+	}
+	role := id.Role
+	if role == "" {
+		role = RoleEditor
+	}
+	if role != RoleAdmin && role != RoleEditor {
+		return "", nil, errors.New("権限は admin か editor です")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	defer tx.Rollback()
+	var u User
+	var created string
+	err = tx.QueryRowContext(ctx, `SELECT u.id, u.name, u.role, u.created_at FROM user_identities i JOIN users u ON u.id = i.user_id
+		WHERE i.provider = ? AND i.subject = ?`, id.Provider, id.Subject).Scan(&u.ID, &u.Name, &u.Role, &created)
+	switch {
+	case err == nil:
+		u.CreatedAt = parseTime(created)
+	case errors.Is(err, sql.ErrNoRows):
+		now := s.now()
+		base := cleanUserName(id.Name)
+		if base == "" {
+			base = id.Provider + "-user"
+		}
+		for i := 1; ; i++ {
+			name := base
+			if i > 1 {
+				name = fmt.Sprintf("%s-%d", base, i)
+			}
+			r, err := tx.ExecContext(ctx, `INSERT INTO users (name, password_hash, role, created_at) VALUES (?, '', ?, ?)`, name, string(role), now.Format(timeFormat))
+			if err != nil {
+				if strings.Contains(err.Error(), "UNIQUE") && i < 100 {
+					continue
+				}
+				return "", nil, err
+			}
+			u.ID, _ = r.LastInsertId()
+			u.Name, u.Role, u.CreatedAt = name, role, now
+			break
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO user_identities (provider, subject, user_id, created_at) VALUES (?, ?, ?, ?)`,
+			id.Provider, id.Subject, u.ID, now.Format(timeFormat)); err != nil {
+			return "", nil, err
+		}
+	default:
+		return "", nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", nil, err
+	}
+	token, err := s.newSession(ctx, u.ID)
+	if err != nil {
 		return "", nil, err
 	}
 	return token, &u, nil
+}
+
+// cleanUserName は外部の表示名を利用者名に使える形にする
+func cleanUserName(name string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(name) {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || strings.ContainsRune("/#?", r) {
+			r = '_'
+		}
+		b.WriteRune(r)
+	}
+	out := []rune(b.String())
+	if len(out) > 28 {
+		out = out[:28]
+	}
+	return string(out)
 }
 
 // SessionUser はセッションのトークンから利用者を返す。無効なら nil

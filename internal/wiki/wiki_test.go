@@ -87,7 +87,7 @@ func TestLinksTurnBlueAndBacklinks(t *testing.T) {
 	if err != nil || len(back) != 1 || back[0].Slug != "トップ" {
 		t.Errorf("backlinks = %+v, %v", back, err)
 	}
-	if err := s.Delete(ctx, "ルール"); err != nil {
+	if err := s.Delete(ctx, "ルール", nil); err != nil {
 		t.Fatal(err)
 	}
 	p, _ = s.Page(ctx, "トップ")

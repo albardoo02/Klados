@@ -78,6 +78,17 @@ CREATE TABLE media (
 
 CREATE VIRTUAL TABLE pages_fts USING fts5(title, body, tokenize = 'trigram');
 `,
+	// 外部ログイン（拡張の AuthProvider）の利用者。password_hash が空の利用者はパスワードでログインできない
+	`
+CREATE TABLE user_identities (
+	provider   TEXT NOT NULL,
+	subject    TEXT NOT NULL,
+	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (provider, subject)
+);
+CREATE INDEX user_identities_user ON user_identities(user_id);
+`,
 }
 
 // Open はデータベースを開き、未適用のスキーマ変更を適用する

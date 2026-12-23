@@ -93,6 +93,10 @@ func (s *Server) editForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := s.svc.CanEdit(r.Context(), userFrom(r), slug); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	d := editData{Slug: slug}
 	page, err := s.svc.Page(r.Context(), slug)
 	switch {
@@ -134,9 +138,13 @@ func (s *Server) editSave(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		// frontmatter の誤りなど、直せば保存できるもの
+		// 書いた内容を失わないよう、編集画面に戻して理由を出す
 		d.Error = err.Error()
-		s.render(w, r, http.StatusUnprocessableEntity, "edit", "編集: "+slug, d)
+		code := http.StatusUnprocessableEntity
+		if errors.Is(err, wiki.ErrForbidden) {
+			code = http.StatusForbidden
+		}
+		s.render(w, r, code, "edit", "編集: "+slug, d)
 		return
 	}
 	if len(res.Issues) > 0 {
@@ -299,7 +307,7 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
 		s.status(w, r, http.StatusBadRequest, "確認のため、ページ名を正しく入力してください")
 		return
 	}
-	if err := s.svc.Delete(r.Context(), slug); err != nil {
+	if err := s.svc.Delete(r.Context(), slug, userFrom(r)); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -438,9 +446,10 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 // ---- ログイン ----
 
 type loginData struct {
-	Next  string
-	Name  string
-	Error string
+	Next      string
+	Name      string
+	Error     string
+	Providers []AuthProvider
 }
 
 func safeNext(next string) string {
@@ -451,11 +460,11 @@ func safeNext(next string) string {
 }
 
 func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, "login", "ログイン", loginData{Next: safeNext(r.URL.Query().Get("next"))})
+	s.render(w, r, http.StatusOK, "login", "ログイン", loginData{Next: safeNext(r.URL.Query().Get("next")), Providers: s.opts.AuthProviders})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	d := loginData{Next: safeNext(r.PostFormValue("next")), Name: r.PostFormValue("name")}
+	d := loginData{Next: safeNext(r.PostFormValue("next")), Name: r.PostFormValue("name"), Providers: s.opts.AuthProviders}
 	if !s.limiter.allow(clientIP(r)) {
 		d.Error = "ログインの試行が多すぎます。しばらく待ってからやり直してください。"
 		s.render(w, r, http.StatusTooManyRequests, "login", "ログイン", d)
@@ -471,11 +480,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusUnauthorized, "login", "ログイン", d)
 		return
 	}
+	s.setSession(w, token)
+	http.Redirect(w, r, d.Next, http.StatusSeeOther)
+}
+
+func (s *Server) setSession(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: s.opts.SecureCookie,
 		SameSite: http.SameSiteLaxMode, MaxAge: int(wiki.SessionTTL.Seconds()),
 	})
-	http.Redirect(w, r, d.Next, http.StatusSeeOther)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
